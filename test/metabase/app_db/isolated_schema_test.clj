@@ -4,7 +4,9 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
+   [metabase.driver.util :as driver.u]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -89,7 +91,14 @@
            (is (= (conj visible hidden) (mdb/with-all-worktrees-scope (table-ids db))))
            (t2/update! :model/Table :id hidden {:description "synced"})
            (is (= "synced" (t2/select-one-fn :description :model/Table :id hidden))))
-         (is (= visible (table-ids db)) "and the same read outside it does not"))))))
+         (is (= visible (table-ids db)) "and the same read outside it does not"))
+       (testing "the hide's prefix is the one that names workspace namespaces"
+         (is (driver.u/workspace-isolated-schema? (str @#'mdb.worktree/isolated-schema-prefix "x")))
+         (mdb/with-isolated-schema-tables
+           (mt/with-temp [:model/Table {ns-table :id} {:db_id db :name "orders"
+                                                       :schema (driver.u/workspace-isolation-namespace-name {:id 1})}]
+             (mdb/without-isolated-schema-tables
+               (is (nil? (t2/select-one :model/Table :id ns-table)))))))))))
 
 (deftest isolated-tables-are-hidden-in-other-worktree-test
   (when config/ee-available?
