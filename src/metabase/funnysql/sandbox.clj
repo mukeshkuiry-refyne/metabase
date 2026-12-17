@@ -82,19 +82,20 @@
   "The condition that a row of the relation named `relation` passes the row filter `f`. An equality filter reads its
   column through `+ 0` in a statement that locks the rows it reads on MySQL, so that it locks only the rows its own
   index selects, not every row the filter keeps. A prefix filter keeps a NULL column, which `NOT LIKE` alone would not.
-  A reference filter reads its table through the substitution and filters of `ctx` in a correlated EXISTS, which looks
-  up the one referenced row by its primary key, where an `IN` subquery would read every row of the table on H2."
+  A reference filter reads its table through the substitution and filters of `ctx` in a correlated EXISTS."
   [ctx {:keys [column value not-prefix references]} relation]
   (let [column (u/qualified-key relation column)]
     (cond
       not-prefix [:or [:is column nil] [:not [:like column [:escape (prefix-pattern not-prefix) "!"]]]]
+      ;; EXISTS looks up the one referenced row by its primary key, where an IN subquery would read every row of the
+      ;; table on H2
       references [:exists (query-map ctx (vary-meta {:select [[[:inline 1]]]
                                                       :from   [[references :sandbox_ref]]
                                                       :where  [:= :sandbox_ref.id column]}
                                                      assoc :allow-subquery true))]
       :else      [:= (if (and (= :mysql (:engine ctx)) (:locking? ctx)) [:+ column [:inline 0]] column) value])))
 
-(defn- in-filter
+(defn- row-filters-condition
   "The condition that a row of the relation named `relation` passes every row filter of `fs`."
   [ctx fs relation]
   (and-conditions nil (map #(filter-condition ctx % relation) fs)))
@@ -153,7 +154,7 @@
   (let [[source alias] (item-parts item)]
     (when (keyword? source)
       (when-let [fs (row-filter ctx (or (substitute ctx source) source))]
-        (in-filter ctx fs (relation-name source alias))))))
+        (row-filters-condition ctx fs (relation-name source alias))))))
 
 (defn- target-condition
   "The condition that a row of the write target `item`, which no substitution applies to, passes the row filters of
@@ -161,7 +162,7 @@
   [ctx item]
   (let [[table alias] (item-parts item)]
     (check-table table)
-    (some-> (row-filter ctx table) (as-> fs (in-filter ctx fs (relation-name table alias))))))
+    (some-> (row-filter ctx table) (as-> fs (row-filters-condition ctx fs (relation-name table alias))))))
 
 (defn- clause-from
   "The `:from` clause `from` with every item read through [[read-item]], a bare table that reads through a substitution
@@ -342,7 +343,7 @@
   (reduce-kv (fn [acc k v]
                (when-not (and (simple-keyword? k) (not (str/includes? (name k) ".")))
                  (throw (ex-info (format "sandbox-query doesn't support the upsert column %s" (pr-str k)) {:column k})))
-               (assoc acc k [:case (in-filter ctx fs relation) v :else (u/qualified-key relation k)]))
+               (assoc acc k [:case (row-filters-condition ctx fs relation) v :else (u/qualified-key relation k)]))
              assignments
              assignments))
 

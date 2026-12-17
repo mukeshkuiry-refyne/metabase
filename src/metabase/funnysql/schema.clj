@@ -792,7 +792,8 @@
 (mr/def ::sandbox.row-filter
   "The rows of a table a sandboxed query keeps: those whose `:column` holds `:value`, which the sandbox also writes into
   every inserted row; those whose `:column` is NULL or does not start with `:not-prefix`; or those whose `:column` holds
-  the `id` of a row of the table `:references` that the sandbox keeps. The last two write nothing into inserts."
+  the `id` of a row of the table `:references` that the sandbox keeps, a table that has no reference filter of its own.
+  The last two write nothing into inserts."
   [:or
    [:map {:closed true}
     [:column :keyword]
