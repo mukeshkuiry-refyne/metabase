@@ -114,4 +114,6 @@
     (mt/with-temp [:model/Database {db-id :id} {}]
       (let [{:keys [field-values]} (add-hidden-table! db-id)]
         (mt/user-http-request :crowberto :post 200 (format "database/%d/discard_values" db-id))
-        (is (not (t2/exists? :model/FieldValues :id field-values)))))))
+        (is (not (t2/exists? :model/FieldValues :id field-values)))
+        ;; the nested Field blocks the plain delete of the cleanup on MySQL (ON DELETE RESTRICT)
+        (mt/user-http-request :crowberto :delete 204 (format "database/%d" db-id))))))

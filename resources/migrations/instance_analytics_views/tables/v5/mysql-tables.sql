@@ -13,7 +13,7 @@ select
     description,
     active,
     db_id as database_id,
-    "schema",
+    `schema`,
     is_upload,
     entity_type,
     case when data_layer = 'hidden' then 'hidden' end as visibility_type,
