@@ -133,7 +133,7 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards" "troubleshoot-cant-see-data"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -149,7 +149,7 @@
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
                                                         ["database_status" "notification_channels"
-                                                         "notification_task_history"])))))))
+                                                         "notification_task_history" "permission_status"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
@@ -191,6 +191,12 @@
 (deftest doctor-slow-dashboards-skill-test
   (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
     (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
+
+(deftest doctor-cant-see-data-safety-lines-test
+  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
+    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
+                  "call `permission_status` for them"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
