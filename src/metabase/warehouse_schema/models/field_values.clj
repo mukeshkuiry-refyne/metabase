@@ -778,9 +778,11 @@
   (warehouse-schema.db/field-values-ids-of-tables table-ids))
 
 (mu/defn ids-of-database :- [:sequential ms/PositiveInt]
-  "The ids of the FieldValues of every Field of the Database with `database-id`."
+  "The ids of the FieldValues of every Field of the Database with `database-id`, the Fields of the Tables of workspace
+  isolation schemas included."
   [database-id :- ::lib.schema.id/database]
-  (warehouse-schema.db/field-values-ids-of-database database-id))
+  (mdb/with-isolated-schema-tables
+    (warehouse-schema.db/field-values-ids-of-database database-id)))
 
 (mu/defn advanced-ids-of-fields :- [:sequential ms/PositiveInt]
   "The ids of the advanced FieldValues of the Fields with `field-ids`, which their full FieldValues replace."

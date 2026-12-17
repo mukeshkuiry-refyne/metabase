@@ -6,6 +6,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.analyze :as analyze]
    [metabase.sync.sync-metadata :as sync-metadata]
@@ -32,7 +33,8 @@
   [job-context]
   (let [database-id (get (qc/from-job-data job-context) "id")]
     (some-> (quick-task/run-with-timeout! #(try
-                                             (sync-database! database-id)
+                                             (mdb/with-isolated-schema-tables
+                                               (sync-database! database-id))
                                              nil
                                              (catch Exception e
                                                e)))

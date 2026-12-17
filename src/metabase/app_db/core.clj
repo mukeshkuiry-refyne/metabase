@@ -69,7 +69,9 @@
   do-with-worktree-scope
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-isolated-schema-tables
   with-worktree-scope
+  without-isolated-schema-tables
   worktree-id
   non-default-worktree?
   worktree-scope]

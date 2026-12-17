@@ -81,6 +81,22 @@
   [& body]
   `(do-with-worktree-scope all-worktrees-scope (^:once fn* [] ~@body)))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *isolated-schema-tables?*
+  "Whether this thread reads and writes the Tables of workspace isolation schemas and their Fields, which every other
+  query leaves out. Sync, app DB setup and the app DB copy do."
+  false)
+
+(defmacro with-isolated-schema-tables
+  "Runs `body` reading and writing the Tables of workspace isolation schemas and their Fields as well."
+  [& body]
+  `(binding [*isolated-schema-tables?* true] ~@body))
+
+(defmacro without-isolated-schema-tables
+  "Runs `body` leaving out the Tables of workspace isolation schemas and their Fields, as every query but sync does."
+  [& body]
+  `(binding [*isolated-schema-tables?* false] ~@body))
+
 (def ^:private worktree-tables
   "The tables of the models with `:hook/worktree-id`, nil until [[init-worktree-tables!]] has loaded every model."
   (atom nil))
@@ -106,25 +122,56 @@
    worktree-id :- pos-int?]
   (into {} (map (fn [table] [table [{:column :worktree_id :value worktree-id}]])) tables))
 
+(def ^:private isolated-schema-prefix
+  "The prefix of the schemas of workspace isolation namespaces, the one `metabase.driver.util` names them with, which
+  this module cannot require."
+  "mb__isolation_")
+
+(def ^:private isolated-schema-filters
+  "Filters leaving out the Tables of workspace isolation schemas, and the Fields of the Tables they leave out, for the
+  Table and Field tables and the views a worktree other than the default one reads in their place, whose own filters
+  the sandbox applies there."
+  {:metabase_table   [{:column :schema :not-prefix isolated-schema-prefix}]
+   :v_worktree_table [{:column :schema :not-prefix isolated-schema-prefix}]
+   :metabase_field   [{:column :table_id :references :metabase_table}]
+   :v_worktree_field [{:column :table_id :references :metabase_table}]})
+
+(defn- with-isolated-schema-filters
+  "`row-filters` with [[isolated-schema-filters]] added, unless this thread reads the Tables of isolation schemas."
+  [row-filters]
+  (cond->> row-filters
+    (not *isolated-schema-tables?*) (merge-with into isolated-schema-filters)))
+
+(mu/defn- all-options :- ::funnysql.schema/sandbox.options
+  "The options of a query across every worktree, which reads the stored Table and Field rows."
+  []
+  {:row-filters (with-isolated-schema-filters {})})
+
 (mu/defn- main-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the default worktree, which reads the stored Table and Field rows."
   []
-  {:row-filters (row-filters (vec @worktree-tables) default-worktree-id)})
+  {:row-filters (with-isolated-schema-filters (row-filters (vec @worktree-tables) default-worktree-id))})
 
 (mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the
   views that overlay them with its user settings."
   [worktree-id :- pos-int?]
   {:table-substitutions view-substitutions
-   :row-filters         (row-filters (into (vec @worktree-tables) (vals view-substitutions)) worktree-id)})
+   :row-filters         (with-isolated-schema-filters
+                          (row-filters (into (vec @worktree-tables) (vals view-substitutions)) worktree-id))})
 
 (mu/defn sandbox-worktree-query :- ::funnysql.schema/query
-  "`query` kept to the rows of the worktree this thread works in, or as it is across every worktree, which outside
-  production still goes through the sandbox with no options so every query keeps to its restrictions."
+  "`query` kept to the rows of the worktree this thread works in, or across every worktree, leaving out the Tables of
+  workspace isolation schemas and their Fields unless this thread reads them. A query before the worktree tables are
+  known, or across every worktree in a thread that reads those Tables, goes through as it is in production, and
+  outside production through the sandbox with no options so every query keeps to its restrictions."
   [query :- ::funnysql.schema/query]
   (let [worktree-id (when @worktree-tables (worktree-id))]
     (cond
-      (nil? worktree-id)                  (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
+      (and (nil? worktree-id) (or (nil? @worktree-tables) *isolated-schema-tables?*))
+      (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
+
+      (nil? worktree-id)                  (funnysql/sandbox-query (mdb.connection/db-type) query (all-options))
       (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query (main-options))
       :else                               (funnysql/sandbox-query (mdb.connection/db-type) query
                                                                   (worktree-options worktree-id)))))
