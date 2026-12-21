@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
-  title: Workspace instance API (sidecar Metabase)
+  title: Workspace instance API (the Metabase that uses a workspace)
   version: 2026-12-08
   description: |
-    The API that shows the table remappings of a sidecar. The terms and the `x-status` and `x-source` conventions are
-    those of `parent.openapi.yaml`. "Decision NNNN" names a record in the Workspaces decision log
+    The API that gives a workspace to a remote sync worktree, and that lists the table remappings of the worktree of
+    the request. Call it on the instance that has the worktree. The terms and the `x-status` and `x-source`
+    conventions are those of `parent.openapi.yaml`. "Decision NNNN" names a record in the Workspaces decision log
     (https://linear.app/metabase/document/decision-log-6af7826ea1e4).
 
     Terms added here:
@@ -29,12 +30,71 @@ security:
   - apiKey: []
 
 paths:
+  /worktree/{worktreeId}:
+    parameters:
+      - { name: worktreeId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: getWorktreeWorkspace
+      summary: The workspace of a remote sync worktree, without the login.
+      x-status: hardening
+      x-pr: [90911]
+      responses:
+        "200":
+          description: The workspace.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WorktreeWorkspace" } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: The worktree has no workspace. Plain-text body. }
+    put:
+      operationId: giveWorktreeWorkspace
+      summary: Give a worktree a workspace, in place of the one it has.
+      description: |
+        The body is the `workspace` section of `GET {parent}/api/ee/workspace-manager/{id}/config`, as it is. No call
+        to a warehouse checks the login or the schemas.
+
+        A repeat with the same `output_namespace` for a database keeps the worktree's remap rows of that database, so
+        a new login changes nothing else. For any other database, the rows are deleted, and the next run of an
+        incremental transform starts from the beginning.
+      x-status: hardening
+      x-pr: [90911]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "config.schema.json#/$defs/worktreeWorkspace" }
+      responses:
+        "200":
+          description: The workspace, without the login.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WorktreeWorkspace" } } }
+        "400":
+          description: |
+            The worktree is the default one, the body is malformed, or this instance has no database, or several, with
+            the name and engine of an entry. Nothing was changed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: There is no such worktree. Plain-text body. }
+    delete:
+      operationId: takeWorktreeWorkspace
+      summary: Take the workspace of a worktree away.
+      description: |
+        Deletes the worktree's remap rows too. The schemas and the login stay in the warehouse: delete the workspace on
+        the instance that made it. A delete of the worktree does the same.
+      x-status: hardening
+      x-pr: [90911]
+      responses:
+        "204": { description: The worktree has no workspace, also when it had none before. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /table-remappings:
     get:
       operationId: listTableRemappings
-      summary: Every remap row, ordered by id.
+      summary: The remap rows of the worktree of the request, ordered by id.
       x-status: master
-      x-source: EE/api/workspace_instance.clj:83
+      x-source: EE/api/workspace_instance.clj:62
       responses:
         "200":
           content:
@@ -104,11 +164,27 @@ components:
               message: { type: string }
               status: { type: string }
     Forbidden:
-      description: Not a superuser on the sidecar. Plain-text body.
+      description: Not a superuser on this instance. Plain-text body.
       content:
         text/plain: { schema: { type: string } }
 
   schemas:
+    WorktreeWorkspace:
+      type: object
+      required: [worktree_id, databases]
+      properties:
+        worktree_id: { type: integer }
+        databases:
+          type: array
+          items:
+            type: object
+            required: [database_id, name, engine, output_namespace, input_schemas]
+            properties:
+              database_id: { type: integer }
+              name: { type: string }
+              engine: { type: string }
+              output_namespace: { type: string }
+              input_schemas: { type: array, items: { type: string } }
     TableRemapping:
       description: |
         A row does not mean that a run succeeded. Check the run's own status in the transform API.

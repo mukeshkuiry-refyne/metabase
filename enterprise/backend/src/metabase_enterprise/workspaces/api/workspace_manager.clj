@@ -110,7 +110,7 @@
 ;;; ---------------------------------------------- Endpoints ---------------------------------------------------
 
 (api.macros/defendpoint :get "/" :- [:sequential WorkspaceResponse]
-  "List all Workspaces."
+  "List all Workspaces that this instance made. The ones that its remote sync worktrees use are not listed."
   {:scope api-scope.workspace-manager/workspace-manager}
   []
   (api/check-superuser)
@@ -287,7 +287,7 @@
   warehouse teardown itself marks the row `teardown_failed`. A failure before the
   warehouse call (a lock timeout, a failed connection lookup) leaves the row's
   status as it was, and the next DELETE retries it. After a successful warehouse
-  teardown, a failed row delete or remapping cleanup also restores the row's
+  teardown, a failed row delete also restores the row's
   previous status, so a `provisioned` row can then name dropped objects until the
   DELETE is retried. 204 on success, no response body.
 

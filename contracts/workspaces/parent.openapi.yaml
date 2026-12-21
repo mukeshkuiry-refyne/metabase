@@ -369,10 +369,9 @@ paths:
       summary: Tear down every database's warehouse objects, then delete the workspace. Blocks. Safe to retry.
       description: |
         Each database is either fully torn down (its row deleted) or kept. If any teardown fails, the workspace
-        stays with the failed databases and the combined error is returned. Whenever the warehouse teardown of a
-        database is attempted, also when it fails, the parent deletes the remap rows in its own app DB that point
-        into that database's output namespace. A teardown that fails before the warehouse call (60 s lock timeout,
-        identifier computation) leaves them. The remap rows in a sidecar's app DB are not touched.
+        stays with the failed databases and the combined error is returned. No remap row is deleted: remap rows
+        belong to the worktree that uses the workspace. Take the workspace away from that worktree with
+        `takeWorktreeWorkspace` (see `sidecar.openapi.yaml`), which deletes them.
 
         DELETE works on a workspace in any status, except while a create or another delete of it is running
         (#86789, #86788; decisions 0008, 0017, 0018, 0019, 0033). Then it answers 409 `workspace_busy` and
@@ -591,9 +590,8 @@ paths:
       summary: Tear down one database's warehouse objects, then delete it from the workspace. Blocks. Safe to retry.
       description: |
         Drops the output namespace and the workspace user of one database, as deleteWorkspace does for each
-        database, and deletes the remap rows in the parent's app DB that point into that output namespace. The
-        workspace's other databases keep their output namespaces and their workspace users; no warehouse statement
-        runs for them. Fetch `/{id}/config` again afterwards: it no longer lists the database.
+        database. No remap row is deleted. The workspace's other databases keep their output namespaces and their
+        workspace users; no warehouse statement runs for them. Fetch `/{id}/config` again afterwards: it no longer lists the database.
 
         Works on a database in any status, except while other work runs on the workspace (see the 409):
         - Before its first warehouse call, the parent sets the database `deprovisioning`. Until the remove ends,
@@ -675,7 +673,7 @@ paths:
         is refused too.
       x-status: master
       x-pr: [86584, 86791]
-      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:387
+      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:385
       responses:
         "200":
           x-pr: [86585, 87214]
@@ -707,7 +705,7 @@ paths:
             #86788). DELETE answers 409 `workspace_busy` for it until 15 minutes pass without an update to the
             workspace's databases, and tears it down after that.
           x-pr: [86788, 86789]
-          x-source: EE/config.clj:421
+          x-source: EE/config.clj:413
           content:
             text/plain: { schema: { type: string } }
         "422":

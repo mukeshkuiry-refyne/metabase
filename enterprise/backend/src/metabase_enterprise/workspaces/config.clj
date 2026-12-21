@@ -299,6 +299,19 @@
                                        (schema-filter-entries db wsd)
                                        {:let-user-control-scheduling false})))})
 
+(defn- worktree-workspace-section
+  "What `PUT /api/ee/workspace-instance/worktree/:worktree-id` takes to give the workspace to a worktree: for each of
+  the workspace's databases, where the worktree writes and the login it uses."
+  [wsds dbs-by-id]
+  {:databases (mapv (fn [{:keys [database_id output_namespace input_schemas database_details]}]
+                      (let [db (get dbs-by-id database_id)]
+                        {:name             (:name db)
+                         :engine           (:engine db)
+                         :output_namespace output_namespace
+                         :input_schemas    (vec input_schemas)
+                         :details          database_details}))
+                    wsds)})
+
 (defn- stub-database-entry [db]
   {:name    (:name db)
    :engine  (:engine db)
@@ -349,9 +362,10 @@
   "Describe where `config` carries a template form (`{{` or `[[`), by database and field path. Never includes
    the value itself: it can be a secret."
   [config]
-  (for [db   (-> config :config :databases)
-        path (template-paths [] db)]
-    (format "database %s field %s" (pr-str (:name db)) (path->str path))))
+  (distinct
+   (for [db   (concat (-> config :config :databases) (-> config :workspace :databases))
+         path (template-paths [] db)]
+     (format "database %s field %s" (pr-str (:name db)) (path->str path)))))
 
 (defn- check-no-template-forms
   "Throw a 422 if any string in `config` contains `{{` or `[[`. The sidecar expands `{{env X}}`
@@ -371,13 +385,15 @@
 (defn build-workspace-config
   "Return a downloadable config.yml-shaped map for `workspace-id`:
 
-    {:version 1
-     :config  {:databases [...]}}
+    {:version   1
+     :config    {:databases [...]}
+     :workspace {:databases [...]}}
 
-  Each database entry merges the underlying `metabase_database.details`, minus the parent's login properties
-  (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
-  not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
-  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`.
+  `:workspace` is what gives the workspace to a remote sync worktree of an instance ([[worktree-workspace-section]]);
+  loading the file ignores it. Each database entry of `:config` merges the underlying `metabase_database.details`,
+  minus the parent's login properties (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops
+  SSH-tunnel secrets the tunnel does not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of
+  the inlined secrets in use (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`.
   Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
   database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
   waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
@@ -407,10 +423,11 @@
             sample-entries   (sample-database-entries)]
         (check-no-template-forms
          workspace-id
-         {:version 1
-          :config  {:databases (-> ws-entries
-                                   (into stub-entries)
-                                   (into sample-entries))}})))))
+         {:version   1
+          :config    {:databases (-> ws-entries
+                                     (into stub-entries)
+                                     (into sample-entries))}
+          :workspace (worktree-workspace-section wsds dbs-by-id)})))))
 
 (defn check-no-tunnelled-databases
   "Throw a 422 naming the first database of workspace `workspace-id` whose SSH tunnel is on. A config download by a
