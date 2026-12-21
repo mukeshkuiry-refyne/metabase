@@ -4,11 +4,13 @@
 
   Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
   hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
-  quote a password.
+  quote a password, and a request log line can hold an embedding token. The tool redacts them as each tool does, and
+  its text filter searches the redacted text, so that a search cannot tell that a secret is in the logs.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.config.core :as config]
    [metabase.logger.core :as logger]
@@ -59,11 +61,20 @@
   (str/join "\n" (cons msg exception)))
 
 (defn- text-pred
-  "A predicate that is true for an event whose message or exception holds `text`, in any case."
-  [text]
+  "A predicate that is true for an event whose message or exception holds `text`, in any case, after `redact-text`
+  redacts it. The search after the redaction keeps a search from finding a secret. Unless a match of `text` can hold
+  a part of what the redaction adds ([[redact/match-can-hold-marker?]]), the predicate first searches the text before
+  the redaction: that is fast, and it keeps the redaction from running on each event of the buffer. Such a `text`, as
+  a tool output showed it, for example `redacted] refused`, can match only after the redaction, so then each event is
+  redacted."
+  [text redact-text]
   ;; a case-insensitive pattern, so the search makes no lower-case copy of each event
-  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote text)))]
-    (fn [event] (boolean (re-find pattern (event-text event))))))
+  (let [pattern             (re-pattern (str "(?iu)" (Pattern/quote text)))
+        raw-match-required? (not (redact/match-can-hold-marker? text))]
+    (fn [event]
+      (let [event-text (event-text event)]
+        (boolean (and (or (not raw-match-required?) (re-find pattern event-text))
+                      (re-find pattern (redact-text event-text))))))))
 
 (defn- namespace-pred
   "A predicate that is true for an event of the namespace `ns-name` or of a namespace under it. It compares whole name
@@ -85,8 +96,9 @@
 
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
-  part, for example only dots, is no filter."
-  [{:keys [level minutes text], ns-name :namespace, database-id :database_id}]
+  part, for example only dots, is no filter. The text filter searches the text after `redact-text`. Its description
+  does not quote the text: a quoted text that showed as `[redacted]` would tell that it is a secret."
+  [{:keys [level minutes text], ns-name :namespace, database-id :database_id} redact-text]
   (let [ns-name (some-> ns-name str/trim (str/replace #"\.+$" ""))]
     (cond-> []
       level
@@ -99,7 +111,7 @@
       (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
       (not (str/blank? text))
-      (conj [(text-pred text) (str "text \"" text "\"")])
+      (conj [(text-pred text redact-text) "the text of the call"])
 
       database-id
       (conj [(database-pred database-id) (str "database " database-id)]))))
@@ -133,23 +145,27 @@
 
 (defn- event-lines
   "An event as text: its timestamp, level, logger, log context and message on the first line. The next lines are the
-  other lines of its message and the lines of its exception, each with an indent of two spaces. The message splits at
-  each line end with [[logger/text-lines]], and [[logger/exception-lines]] gives lines with no line ends. So only the
-  first line of an event starts with a timestamp, and a log message cannot look like a line of the tool output."
-  [{:keys [timestamp level fqns context msg exception]}]
+  other lines of its message and the lines of its exception, each with an indent of two spaces. The message and the
+  exception are the [[event-text]] after `redact-text`, the same text that the text filter searches, so a search for
+  a text of the output finds its event. The text splits at each line end with [[logger/text-lines]], and each line
+  after the first gets the indent. So only the first line of an event starts with a timestamp, and a log message
+  cannot look like a line of the tool output."
+  [redact-text {:keys [timestamp level fqns context], :as event}]
   (let [[first-line & other-lines] (logger/text-lines (str timestamp " " level " " fqns (context-text context) ": "
-                                                           msg))]
-    (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
+                                                           (redact-text (event-text event))))]
+    (str/join "\n" (cons first-line (map #(str "  " %) other-lines)))))
 
 (defn- shown-events
   "The newest of `matches` (newest first) that fit in [[max-entries]] events and [[max-output-chars]] characters,
-  oldest first. It always keeps the newest match, cut to [[max-output-chars]] characters."
-  [matches]
-  (let [texts  (map event-lines (take max-entries matches))
+  oldest first, each as [[event-lines]] with `redact-text`. It always keeps the newest match, cut to
+  [[max-output-chars]] characters."
+  [matches redact-text]
+  (let [texts  (map (partial event-lines redact-text) (take max-entries matches))
         fitted (count (take-while #(<= % max-output-chars) (reductions + (map count texts))))]
     (if (zero? fitted)
-      ;; the newest event alone is too long
-      [(str (subs (first texts) 0 max-output-chars) "\n  ... the rest of this event is cut")]
+      ;; the newest event alone is too long; the `...` right after the cut lets the redaction find the start of a
+      ;; secret there
+      [(str (subs (first texts) 0 max-output-chars) "...\n  the rest of this event is cut")]
       (reverse (take fitted texts)))))
 
 (defn- match-count-line
@@ -164,11 +180,12 @@
 
 (defn- logs-text
   "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
-  the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
-  [{:keys [events], :as snapshot} args]
-  (let [active  (filters args)
+  the model. `snapshot` is what [[logger/buffer-snapshot]] gives. The text filter searches the events after
+  `redact-text`."
+  [{:keys [events], :as snapshot} args redact-text]
+  (let [active  (filters args redact-text)
         matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
-        shown   (shown-events matches)]
+        shown   (shown-events matches redact-text)]
     (str/join "\n" (concat (coverage-lines snapshot)
                            [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
                             (match-count-line (count matches) (count shown))]
@@ -220,7 +237,8 @@
                                                              "about the database, for example a request log line, "
                                                              "have no db-id, so read also without this filter.")}]]]]})
   (handle [_ args _ctx]
-    (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
+    (let [redact-text (redact/instance-redactor)]
+      (doctor.common/tool-output redact-text (logs-text (logger/buffer-snapshot) args redact-text)))))
 
 (def read-logs-tool
   "The `read_logs` tool."
