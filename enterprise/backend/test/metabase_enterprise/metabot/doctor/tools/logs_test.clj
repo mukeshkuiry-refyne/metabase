@@ -247,7 +247,9 @@
 (deftest read-logs-tool-redacts-test
   (testing "the tool redacts the events that it shows with the secrets of the instance"
     (mt/with-temporary-setting-values [email-smtp-password "hunter2-smtp"]
-      (let [marker (str "read-logs-tool-redacts-test " (random-uuid))]
+      ;; the marker holds no `test`: a secret of the test instance can be a short word such as that, and the
+      ;; text filter searches the redacted text
+      (let [marker (str "read-logs-redaction-marker " (random-uuid))]
         (log/error (str marker " SMTP login with hunter2-smtp refused"))
         (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
           (is (str/includes? out (str marker " SMTP login with [redacted] refused")))
@@ -257,22 +259,25 @@
                              "No event matches.")))))))
 
 (deftest read-logs-tool-test
-  (testing "the tool reads the log buffer of this node"
-    (let [marker (str "read-logs-tool-test " (random-uuid))]
-      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
-        (log/info marker))
-      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
-        (is (re-find #"(?m)^\d+ events? match" out))
-        ;; the test runner puts the name of the test in the log context, so the line can have brackets
-        (is (some #(re-find (re-pattern (str "INFO metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test( \\[.*\\])?: "
-                                             marker "$"))
-                            %)
-                  (event-lines out))))))
-  (testing "the tool reads the database of an event from its log context"
-    (let [marker (str "read-logs-tool-test " (random-uuid))]
-      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
-        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
-          (log/info marker)))
-      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
-        (is (str/includes? out "1 event matches."))
-        (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\""))))))
+  ;; with no secrets, so a short secret of the test instance, such as `test`, does not change the logger name or the
+  ;; marker; read-logs-tool-redacts-test covers the redaction
+  (mt/with-dynamic-fn-redefs [redact/secret-values (constantly [])]
+    (testing "the tool reads the log buffer of this node"
+      (let [marker (str "read-logs-tool-test " (random-uuid))]
+        (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+          (log/info marker))
+        (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
+          (is (re-find #"(?m)^\d+ events? match" out))
+          ;; the test runner puts the name of the test in the log context, so the line can have brackets
+          (is (some #(re-find (re-pattern (str "INFO metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test"
+                                               "( \\[.*\\])?: " marker "$"))
+                              %)
+                    (event-lines out))))))
+    (testing "the tool reads the database of an event from its log context"
+      (let [marker (str "read-logs-tool-test " (random-uuid))]
+        (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+          (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+            (log/info marker)))
+        (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
+          (is (str/includes? out "1 event matches."))
+          (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\"")))))))
