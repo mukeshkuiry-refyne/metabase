@@ -57,7 +57,7 @@
    user-id   :- ::lib.schema.id/user]
   (record-event! client-id user-id "denied"))
 
-(mu/defn record-revocation!
+(mu/defn record-grant-revocation!
   "Record a `grant_revoked` event for `client-id` (the OAuth UUID), the User `user-id` revoking their own grant."
   [client-id :- :string
    user-id   :- ::lib.schema.id/user]

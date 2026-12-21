@@ -81,7 +81,7 @@
                                    (oauth-server.db/client-approved-by-user? user-id client-id)))]
       (oauth-authorization-code/delete-oauth-authorization-codes! code-ids)
       (when revoked-now?
-        (client-event/record-revocation! client-id user-id)
+        (client-event/record-grant-revocation! client-id user-id)
         (events/publish-event! :event/oauth-grant-revoked {:user-id user-id, :details {:client-id client-id}}))
       revoked-now?)))
 
