@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { match } from "ts-pattern";
-import { c, t } from "ttag";
+import { t } from "ttag";
 
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { OverviewVisualization } from "metabase/common/data-studio/components/OverviewVisualization";
@@ -12,9 +12,9 @@ import {
   DefaultFilterNote,
   RequiredFilterEmptyState,
   type TableQueryWithRequiredFilter,
-  withNewQueryDefaults,
+  withRequiredFilterDefault,
 } from "metabase/querying/required-filter";
-import { Button, Flex, Group, Stack, Text } from "metabase/ui";
+import { Button, Flex, Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import type { Table } from "metabase-types/api";
@@ -41,15 +41,6 @@ export function TableOverview({ table }: TableOverviewProps) {
           }).card()
         : undefined,
     [overviewQuery, buildQuestion],
-  );
-  const defaultFilterName =
-    overviewQuery?.type === "query" ? overviewQuery.defaultFilterName : null;
-  const defaultSegmentName = useMemo(
-    () =>
-      overviewQuery?.type === "query"
-        ? getDefaultSegmentName(overviewQuery.query)
-        : null,
-    [overviewQuery],
   );
 
   return (
@@ -88,17 +79,16 @@ export function TableOverview({ table }: TableOverviewProps) {
               />
             </Flex>
           ))
-          .with({ type: "query" }, () => (
+          .with({ type: "query" }, ({ defaultFilterName }) => (
             <>
               {card && (
                 <Flex direction="column" flex={1} mih={0}>
                   <OverviewVisualization card={card} />
                 </Flex>
               )}
-              <TableDefaultsNote
-                filterName={defaultFilterName}
-                segmentName={defaultSegmentName}
-              />
+              {defaultFilterName && (
+                <DefaultFilterNote filterName={defaultFilterName} />
+              )}
             </>
           ))
           .with(undefined, () => null)
@@ -109,46 +99,6 @@ export function TableOverview({ table }: TableOverviewProps) {
       </Stack>
     </Flex>
   );
-}
-
-type TableDefaultsNoteProps = {
-  filterName: string | null;
-  segmentName: string | null;
-};
-
-function TableDefaultsNote({
-  filterName,
-  segmentName,
-}: TableDefaultsNoteProps) {
-  if (segmentName != null && filterName != null) {
-    return (
-      <Text size="sm" c="text-secondary">
-        {c("{0} is a segment name and {1} is a filter description")
-          .t`Showing rows in ${segmentName} where ${filterName}, the defaults for this table.`}
-      </Text>
-    );
-  }
-  if (filterName != null) {
-    return <DefaultFilterNote filterName={filterName} />;
-  }
-  if (segmentName != null) {
-    return (
-      <Text size="sm" c="text-secondary">
-        {c("{0} is a segment name")
-          .t`Showing rows in ${segmentName}, the default segment for this table.`}
-      </Text>
-    );
-  }
-  return null;
-}
-
-function getDefaultSegmentName(query: Lib.Query): string | null {
-  const defaultSegment = Lib.filters(query, 0).find((filter) =>
-    Lib.isSegmentFilter(query, 0, filter),
-  );
-  return defaultSegment
-    ? Lib.displayInfo(query, 0, defaultSegment).displayName
-    : null;
 }
 
 function getOverviewQuery(
@@ -164,5 +114,5 @@ function getOverviewQuery(
     metadataProvider,
     tableMetadata,
   );
-  return withNewQueryDefaults(query);
+  return withRequiredFilterDefault(query);
 }

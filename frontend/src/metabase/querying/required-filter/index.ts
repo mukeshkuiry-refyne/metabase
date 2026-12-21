@@ -8,7 +8,6 @@ export {
   getRequiredFilterMessage,
   getRequiredFilterState,
   isLockedRequiredFilter,
-  withNewQueryDefaults,
   withRequiredFilterDefault,
 } from "./utils";
 export { RequiredFilterEmptyState } from "./components/RequiredFilterEmptyState";

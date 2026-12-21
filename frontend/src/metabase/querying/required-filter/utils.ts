@@ -91,13 +91,15 @@ export function getRequiredFilterMessage(
     .t`Queries on ${tableName} need a filter on ${fieldName}, and it has no default value.`;
 }
 
-function toTableQueryWithRequiredFilter(
+/**
+ * Adds the required filter with its default value to `query`, a query a surface builds on a Table, and never the
+ * default segment. Returns "needs-value" when the rule has no default value: the surface then sends no query.
+ */
+export function withRequiredFilterDefault(
   query: Lib.Query,
-  {
-    query: defaulted,
-    needsValue,
-  }: ReturnType<typeof Lib.applyRequiredFilterDefault>,
 ): TableQueryWithRequiredFilter {
+  const { query: defaulted, needsValue } =
+    Lib.applyRequiredFilterDefault(query);
   if (needsValue) {
     return { type: "needs-value", query, violation: needsValue };
   }
@@ -115,31 +117,4 @@ function toTableQueryWithRequiredFilter(
       ? Lib.displayInfo(defaulted, 0, defaultFilter).displayName
       : null,
   };
-}
-
-/**
- * Adds the required filter with its default value to `query`, a query a surface builds on a Table, and never the
- * default segment. Returns "needs-value" when the rule has no default value: the surface then sends no query.
- */
-export function withRequiredFilterDefault(
-  query: Lib.Query,
-): TableQueryWithRequiredFilter {
-  return toTableQueryWithRequiredFilter(
-    query,
-    Lib.applyRequiredFilterDefault(query),
-  );
-}
-
-/**
- * Adds the Table's default segment and required filter with its default value to `query`, a new query a surface builds
- * on a Table. Call it once when the query is created. Returns "needs-value" when the required filter rule has no
- * default value: the surface then sends no query.
- */
-export function withNewQueryDefaults(
-  query: Lib.Query,
-): TableQueryWithRequiredFilter {
-  return toTableQueryWithRequiredFilter(
-    query,
-    Lib.applyNewQueryDefaults(query),
-  );
 }

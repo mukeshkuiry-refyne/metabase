@@ -14,7 +14,6 @@ import {
   within,
 } from "__support__/ui";
 import {
-  DEFAULT_SEGMENT_ID,
   createRequiredFilterDatabase,
   defaultFilterMatcher,
 } from "metabase/querying/required-filter/test-utils";
@@ -41,10 +40,6 @@ registerVisualizations();
 
 const DEFAULT_FILTER_NOTE =
   "Showing rows where Created At is in the previous 30 days, the default filter for this table.";
-const DEFAULT_SEGMENT_NOTE =
-  "Showing rows in Big orders, the default segment for this table.";
-const DEFAULT_SEGMENT_AND_FILTER_NOTE =
-  "Showing rows in Big orders where Created At is in the previous 30 days, the defaults for this table.";
 
 function expectBeforeInDom(first: HTMLElement, second: HTMLElement) {
   expect(
@@ -194,7 +189,7 @@ describe("TableOverview", () => {
     ]);
   });
 
-  it("applies the default segment once and displays the default segment note when there is no required filter", async () => {
+  it("does not apply the default segment when there is no required filter", async () => {
     setup({
       ordersOpts: {
         required_filter_field_id: null,
@@ -203,8 +198,19 @@ describe("TableOverview", () => {
       },
     });
 
+    expect(await screen.findByText("Widget")).toBeInTheDocument();
+    expect(screen.queryByText(/Showing rows/)).not.toBeInTheDocument();
+
+    const calls = fetchMock.callHistory.calls("dataset-post");
+    expect(calls).toHaveLength(1);
+    expect(getCallFirstStageFilters(calls[0])).toEqual([]);
+  });
+
+  it("applies only the required filter default and omits the default segment when both are configured", async () => {
+    setup();
+
     const cell = await screen.findByText("Widget");
-    const note = screen.getByText(DEFAULT_SEGMENT_NOTE);
+    const note = screen.getByText(DEFAULT_FILTER_NOTE);
     const sidebar = screen.getByTestId("table-description-sidebar");
     expect(note).toBeInTheDocument();
     expectBeforeInDom(cell, note);
@@ -213,30 +219,8 @@ describe("TableOverview", () => {
     const calls = fetchMock.callHistory.calls("dataset-post");
     expect(calls).toHaveLength(1);
     expect(getCallFirstStageFilters(calls[0])).toEqual([
-      ["segment", expect.anything(), DEFAULT_SEGMENT_ID],
+      defaultFilterMatcher(ORDERS.CREATED_AT),
     ]);
-  });
-
-  it("applies both the default segment and required filter default once and displays the combined defaults note", async () => {
-    setup();
-
-    const cell = await screen.findByText("Widget");
-    const note = screen.getByText(DEFAULT_SEGMENT_AND_FILTER_NOTE);
-    const sidebar = screen.getByTestId("table-description-sidebar");
-    expect(note).toBeInTheDocument();
-    expectBeforeInDom(cell, note);
-    expectBeforeInDom(note, sidebar);
-
-    const calls = fetchMock.callHistory.calls("dataset-post");
-    expect(calls).toHaveLength(1);
-    const filters = getCallFirstStageFilters(calls[0]);
-    expect(filters).toHaveLength(2);
-    expect(filters).toEqual(
-      expect.arrayContaining([
-        ["segment", expect.anything(), DEFAULT_SEGMENT_ID],
-        defaultFilterMatcher(ORDERS.CREATED_AT),
-      ]),
-    );
   });
 
   it("runs an unfiltered query and renders the table for an ordinary table with no defaults", async () => {
