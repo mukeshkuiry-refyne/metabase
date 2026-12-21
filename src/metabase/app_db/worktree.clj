@@ -83,8 +83,8 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *isolated-schema-tables?*
-  "Whether this thread reads and writes the Tables of workspace isolation schemas and their Fields, which every other
-  query leaves out. Sync, app DB setup and the app DB copy do."
+  "Whether this thread reads and writes the Tables of workspace isolation schemas and their Fields, which the sandbox
+  leaves out of every other query. Raw SQL is not filtered, whatever this is."
   false)
 
 (defmacro with-isolated-schema-tables
@@ -93,7 +93,7 @@
   `(binding [*isolated-schema-tables?* true] ~@body))
 
 (defmacro without-isolated-schema-tables
-  "Runs `body` leaving out the Tables of workspace isolation schemas and their Fields, as every query but sync does."
+  "Runs `body` leaving out the Tables of workspace isolation schemas and their Fields, also on a thread that reads them."
   [& body]
   `(binding [*isolated-schema-tables?* false] ~@body))
 
@@ -128,9 +128,9 @@
   "mb__isolation_")
 
 (def ^:private isolated-schema-filters
-  "Filters leaving out the Tables of workspace isolation schemas, and the Fields of the Tables they leave out, for the
-  Table and Field tables and the views a worktree other than the default one reads in their place, whose own filters
-  the sandbox applies there."
+  "The row filters that leave out the Tables of workspace isolation schemas, and the Fields of those Tables. A worktree
+  other than the default one reads views in place of the two tables, and the sandbox looks filters up by the name that
+  is read, so each view has an entry too."
   {:metabase_table   [{:column :schema :not-prefix isolated-schema-prefix}]
    :v_worktree_table [{:column :schema :not-prefix isolated-schema-prefix}]
    :metabase_field   [{:column :table_id :references :metabase_table}]
@@ -162,9 +162,11 @@
 
 (mu/defn sandbox-worktree-query :- ::funnysql.schema/query
   "`query` kept to the rows of the worktree this thread works in, or across every worktree, leaving out the Tables of
-  workspace isolation schemas and their Fields unless this thread reads them. A query before the worktree tables are
-  known, or across every worktree in a thread that reads those Tables, goes through as it is in production, and
-  outside production through the sandbox with no options so every query keeps to its restrictions."
+  workspace isolation schemas and their Fields unless this thread reads them.
+
+  Two kinds of query need no filter: one before the worktree tables are known, and one across every worktree in a
+  thread that reads those Tables. A production build runs them unchanged. A development or test build passes them
+  through the sandbox with no options, so that they keep to its restrictions."
   [query :- ::funnysql.schema/query]
   (let [worktree-id (when @worktree-tables (worktree-id))]
     (cond

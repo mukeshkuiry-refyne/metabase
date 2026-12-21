@@ -75,7 +75,9 @@ refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
+than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. In every
+scope it also leaves out the Tables of workspace schemas (`mb__isolation_*`) and their Fields. Code that must see them,
+such as sync or the delete of a Database, runs in `mdb/with-isolated-schema-tables`. The sandbox
 filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
 inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in

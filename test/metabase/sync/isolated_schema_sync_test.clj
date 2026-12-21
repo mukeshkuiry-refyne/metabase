@@ -49,11 +49,26 @@
          (sync/sync-table! table)
          (is (= #{"ID" "TOTAL"} (hidden-field-names (:id table))))
          (is (empty? (t2/select :model/Field :table_id (:id table))) "and its Fields are hidden outside sync"))
-       (testing "a database sync reads the hidden Table: it retires it, as it does not list the schema"
+       (testing "a database sync keeps the hidden Table active"
          (sync/sync-database! db-id {:scan :schema})
-         (is (false? (mdb/with-isolated-schema-tables
-                       (t2/select-one-fn :active :model/Table :id (:id table)))))
+         (is (true? (mdb/with-isolated-schema-tables
+                      (t2/select-one-fn :active :model/Table :id (:id table)))))
          (is (= #{"PUBLIC"} (t2/select-fn-set :schema :model/Table :db_id db-id))))))))
+
+(deftest database-sync-lists-isolated-schemas-test
+  (do-with-isolated-warehouse!
+   (fn [db-id]
+     (let [isolated (fn []
+                      (mdb/with-isolated-schema-tables
+                        (t2/select [:model/Table :name :active] :db_id db-id :schema "mb__isolation_x")))]
+       (testing "a database sync creates a row for a table of an isolation schema that no one here made"
+         (sync/sync-database! db-id {:scan :schema})
+         (is (= [{:name "public__orders" :active true}] (isolated))))
+       (testing "no reader outside sync sees it"
+         (is (= ["PUBLIC"] (mt/user-http-request :crowberto :get 200 (format "database/%d/schemas" db-id))))
+         (mt/user-http-request :crowberto :get 404 (format "database/%d/schema/mb__isolation_x" db-id)))
+       (testing "nor does the list of schemas that the warehouse has"
+         (is (= ["PUBLIC"] (mt/user-http-request :crowberto :get 200 (format "database/%d/syncable_schemas" db-id)))))))))
 
 (def ^:private api-headers {:headers {"x-metabase-apikey" "test-api-key"
                                       "content-type"      "application/json"}})
