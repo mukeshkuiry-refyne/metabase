@@ -5,6 +5,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [metabase-enterprise.workspaces.core :as ws]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -13,7 +14,8 @@
    [metabase.driver.util :as driver.u]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -201,3 +203,72 @@
              "premise: the grant made a default privilege for A FOR ROLE B's user")
          (driver/revoke-workspace-read-access! :postgres database a [(:schema b)])
          (is (empty? (postgres-default-privileges-naming database (login-user :postgres a)))))))))
+
+(defn- do-with-workspaces-of-the-api!
+  "Call `f` with a function that creates a workspace on the test warehouse, naming a reader if given, and returns it
+  with the `:schema` and the `:database_details` of its row. Deletes what is left of them."
+  [f]
+  (let [ids (atom [])]
+    (mt/with-premium-features #{:workspaces}
+      (mt/with-temp [:model/Database {db-id :id} {:engine   driver/*driver*
+                                                  :details  (:details (mt/db))
+                                                  :settings {:database-enable-workspaces true}}
+                     :model/Table    _           {:db_id db-id :schema "public" :active true}]
+        (mt/with-dynamic-fn-redefs [postgres/check-no-public-create-anywhere! (constantly nil)]
+          (try
+            (f (fn [& [reader]]
+                 (let [{:keys [id]} (ws/create-workspace! {:name                (mt/random-name)
+                                                           :creator_id          (mt/user->id :crowberto)
+                                                           :database_ids        [db-id]
+                                                           :reader_workspace_id (:workspace_id reader)})]
+                   (swap! ids conj id)
+                   (let [wsd (t2/select-one :model/WorkspaceDatabase :workspace_id id)]
+                     (assoc wsd :schema (:output_namespace wsd))))))
+            (finally
+              (doseq [id @ids :when (ws/get-workspace id)]
+                (ws/delete-workspace! id)))))))))
+
+(deftest ^:synchronized reader-workspace-reads-the-output-of-another-test
+  (mt/test-driver :postgres
+    (do-with-workspaces-of-the-api!
+     (fn [create!]
+       (let [database (mt/db)
+             reader   (create!)
+             other    (create!)
+             a-spec   (spec :postgres database (:database_details reader))]
+         (sql-jdbc.execute/do-with-connection-with-options
+          :postgres a-spec nil
+          (fn [^java.sql.Connection open]
+            (jdbc/query {:connection open} ["SELECT 1"])
+            (let [ws (create! reader)]
+              (make-table! :postgres database ws "t1")
+              (testing "a new session of the reader reads a table made after the create"
+                (is (= rows (select-rows :postgres a-spec ws "t1"))))
+              (testing "a session of the reader that was open before the create reads it"
+                (is (= rows (select-rows :postgres {:connection open} ws "t1"))))
+              (testing "a workspace that is not its reader cannot"
+                (is (thrown-with-msg? Exception #"permission denied"
+                                      (select-rows :postgres (spec :postgres database (:database_details other)) ws "t1"))))
+              (testing "nor can the workspace read its reader"
+                (make-table! :postgres database reader "t2")
+                (is (thrown-with-msg? Exception #"permission denied"
+                                      (select-rows :postgres (spec :postgres database (:database_details ws)) reader "t2"))))))))))))
+
+(deftest ^:synchronized delete-a-workspace-and-its-reader-in-either-order-test
+  (mt/test-driver :postgres
+    (doseq [order [[:ws :reader] [:reader :ws]]]
+      (testing (str "delete order " order)
+        (do-with-workspaces-of-the-api!
+         (fn [create!]
+           (let [database   (mt/db)
+                 reader     (create!)
+                 workspaces {:reader reader :ws (create! reader)}]
+             (make-table! :postgres database (:ws workspaces) "t1")
+             (doseq [k order]
+               (is (nil? (ws/delete-workspace! (:workspace_id (workspaces k))))))
+             (doseq [w    (vals workspaces)
+                     :let [user (login-user :postgres w)]]
+               (is (not (user-exists? :postgres database user)) "the user is gone")
+               (is (not (namespace-exists? :postgres database (:schema w))) "the namespace is gone")
+               (is (empty? (postgres-default-privileges-naming database user))
+                   "no default privilege names the user")))))))))

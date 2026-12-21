@@ -353,6 +353,27 @@
                                         "Database has no synced schemas to use as workspace inputs; sync it first")
    :status        :provisioning})
 
+(defn- assert-reader-provisioned
+  "Refuse (400) unless the Workspace `reader-id` has every Database in `database-ids` `:provisioned`: its login for a
+  Database is the one that gets read access there."
+  [reader-id database-ids]
+  (let [provisioned (into #{}
+                          (comp (filter #(= :provisioned (:status %))) (map :database_id))
+                          (ws.db/workspace-databases reader-id))]
+    (when-let [missing (seq (remove provisioned database-ids))]
+      (throw (ex-info (tru "The workspace that reader_workspace_id names is not provisioned for every database of the workspace.")
+                      {:status-code 400, :workspace_id reader-id, :database_ids (vec missing)})))))
+
+(defn- assert-reader-workspace
+  "Refuse (400) `reader-id` as the reader of a new workspace of `creator-id` on `database-ids`, unless it is a workspace
+  of the same creator with each of them, see [[assert-reader-provisioned]]."
+  [reader-id creator-id database-ids]
+  (when-not (when-let [reader (ws.db/workspace reader-id)]
+              (= creator-id (:creator_id reader)))
+    (throw (ex-info (tru "reader_workspace_id must name a workspace that you created.")
+                    {:status-code 400, :workspace_id reader-id})))
+  (assert-reader-provisioned reader-id database-ids))
+
 ;;; ------------------------------------- Manager-side reads --------------------------------------------------
 
 (defn get-workspace
@@ -395,7 +416,8 @@
   (loop [[wsd-id & more] (map :id (:databases ws))]
     (when wsd-id
       (if-let [t (try
-                   (provisioning/provision-workspace-database! wsd-id provisioning/dispatching-provisioner)
+                   (provisioning/provision-workspace-database! wsd-id provisioning/dispatching-provisioner
+                                                               (:reader_workspace_id ws))
                    nil
                    (catch Throwable t t))]
         {:error t, :never-started more}
@@ -664,6 +686,13 @@
    Either way the error's `:cleanup_required` says whether the workspace was kept
    and still needs that delete.
 
+   An optional `reader_workspace_id` names a workspace of the same creator that has
+   every one of the databases (400 otherwise). Its warehouse logins can then read the
+   output schemas of the new workspace. This includes tables made later, but on
+   Redshift not the ones that the new workspace's own login makes. That workspace's
+   input schemas and config do not change. A reader that is deleted, or loses its
+   login for a database, while the create runs fails the create with a 409.
+
    An optional `idempotency_key` makes the create safe to retry. It is stored on the
    Workspace row, unique per creator. When the creator already has a workspace with
    that key, nothing is provisioned: the call returns that workspace, refuses with
@@ -672,14 +701,17 @@
    no databases or one that is not `:provisioned`. The rest of a retry's params
    are not compared with the original's. A failed create whose cleanup deleted its
    workspace frees the key."
-  [{:keys [name creator_id database_ids idempotency_key]}]
+  [{:keys [name creator_id database_ids idempotency_key reader_workspace_id]}]
   (let [;; `:provisioning` from the insert, so the busy check refuses a delete before a database's turn comes
         databases (mapv #(new-workspace-database (assert-database-exists %)) database_ids)
+        _         (when reader_workspace_id
+                    (assert-reader-workspace reader_workspace_id creator_id database_ids))
         {ws :created retried-id :retried}
-        (insert-workspace-or-find-retried! {:name            name
-                                            :creator_id      creator_id
-                                            :idempotency_key idempotency_key
-                                            :databases       databases})]
+        (insert-workspace-or-find-retried! {:name                name
+                                            :creator_id          creator_id
+                                            :idempotency_key     idempotency_key
+                                            :reader_workspace_id reader_workspace_id
+                                            :databases           databases})]
     (if retried-id
       (retried-workspace retried-id)
       (do
@@ -755,29 +787,35 @@
                      :workspace_id workspace-id}))))
 
 (defn- attach-database!
-  "Decide an add of `database` to `workspace-id`. Call it under [[do-with-workspace-databases-lock]]. Returns the
-  new `:provisioning` WorkspaceDatabase, which the busy checks count until the add ends, or nil when the workspace
-  already has the database `:provisioned`. Throws the refusals of [[add-workspace-database!]]. The insert is its
+  "Decide an add of `database` to `workspace-id`. Call it under [[do-with-workspace-databases-lock]]. Returns a map
+  of `:wsd`, the new `:provisioning` WorkspaceDatabase, which the busy checks count until the add ends, and
+  `:reader-id`, the id of the workspace's reader or nil. Returns nil when the workspace already has the database
+  `:provisioned`. Throws the refusals of [[add-workspace-database!]]. The insert is its
   only write and comes after every check, so a refusal leaves nothing to undo."
   [workspace-id database]
-  (let [wsds (ws.db/workspace-databases workspace-id)]
+  (let [wsds      (ws.db/workspace-databases workspace-id)
+        reader-id (:reader_workspace_id (ws.db/workspace workspace-id))]
     (assert-no-database-unfinished workspace-id)
     (if-let [attached (attached-workspace-database wsds (:id database))]
       (assert-attached-database-provisioned attached)
       (do
         (assert-workspace-has-databases workspace-id wsds)
+        (when reader-id
+          (assert-reader-provisioned reader-id [(:id database)]))
         (workspace/create-workspace-database! workspace-id (new-workspace-database database))
-        (attached-workspace-database (ws.db/workspace-databases workspace-id) (:id database))))))
+        {:wsd       (attached-workspace-database (ws.db/workspace-databases workspace-id) (:id database))
+         :reader-id reader-id}))))
 
 (defn- provision-added-workspace-database!
-  "Provision the `:provisioning` WorkspaceDatabase `wsd` (blocking). When the provisioning fails, tears the row down,
+  "Provision the `:provisioning` WorkspaceDatabase `wsd` (blocking), readable by the workspace `reader-id` if there is
+  one. When the provisioning fails, tears the row down,
   which deletes it, see [[teardown-or-mark-failed!]], and throws: the provisioning error with its own `:status-code`
   (500 when it has none) when the teardown removed the row, else a 500 that combines both errors. The error's
   `:cleanup_required` says whether the row was kept. A row that the failed provisioning already deleted is left
   alone."
-  [wsd]
+  [{:keys [wsd reader-id]}]
   (when-let [t (try
-                 (provisioning/provision-workspace-database! (:id wsd) provisioning/dispatching-provisioner)
+                 (provisioning/provision-workspace-database! (:id wsd) provisioning/dispatching-provisioner reader-id)
                  nil
                  (catch Throwable t t))]
     (let [cleanup-error (teardown-or-mark-failed! wsd)]
@@ -802,8 +840,10 @@
   [[remove-workspace-database!]] it, then add it again.
 
   A database the workspace does not have must be eligible for workspaces and have input schemas (400, see
-  [[new-workspace-database]]), as for [[create-workspace!]]. Refuses with a 409 (`workspace_has_no_databases`) to
-  add to a workspace with no databases, see [[assert-workspace-has-databases]].
+  [[new-workspace-database]]), as for [[create-workspace!]]. When the workspace names a reader, the reader must have
+  the database too (400, or 409 when it loses it during the add), and its login for it gets read access on the new
+  output schema. Refuses with a 409 (`workspace_has_no_databases`) to add to a workspace with no databases, see
+  [[assert-workspace-has-databases]].
 
   The row is committed `:provisioning` before the warehouse work starts, for the reasons [[create-workspace!]]
   gives. When the provisioning fails, the new row is torn down and deleted, the workspace is as it was before the

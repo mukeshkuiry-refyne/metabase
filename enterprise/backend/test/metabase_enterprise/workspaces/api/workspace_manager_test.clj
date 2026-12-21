@@ -15,6 +15,7 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -469,6 +470,26 @@
             (mt/user-http-request :crowberto :post 400 "ee/workspace-manager/"
                                   {:name "Nope" :database_ids []})))))))
 
+(deftest create-workspace-with-a-reader-test
+  (testing "POST / takes reader_workspace_id, and the responses show it"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {}
+                                                :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db-id :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+          (let [create!   (fn [expected-status params]
+                            (mt/user-http-request :crowberto :post expected-status "ee/workspace-manager/"
+                                                  (merge {:name "Reader" :database_ids [db-id]} params)))
+                reader-id (:id (create! 200 {}))
+                ws-id     (:id (create! 200 {:reader_workspace_id reader-id}))]
+            (is (=? {reader-id {:reader_workspace_id nil}
+                     ws-id     {:reader_workspace_id reader-id}}
+                    (u/index-by :id (mt/user-http-request :crowberto :get 200 "ee/workspace-manager/"))))
+            (testing "a workspace that does not exist is a 400"
+              (is (=? #".*must name a workspace that you created.*"
+                      (create! 400 {:reader_workspace_id Integer/MAX_VALUE}))))))))))
+
 (deftest create-workspace-over-long-name-returns-400-test
   (testing "POST / with a name longer than 254 characters returns 400"
     (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
@@ -834,11 +855,11 @@
   [n paused resume]
   (let [provision! provisioning/provision-workspace-database!
         calls      (atom 0)]
-    (fn [wsd-id provisioner]
+    (fn [wsd-id provisioner reader-id]
       (when (= n (swap! calls inc))
         (deliver paused wsd-id)
         (deref resume 30000 nil))
-      (provision! wsd-id provisioner))))
+      (provision! wsd-id provisioner reader-id))))
 
 (deftest create-idempotency-retry-before-database-provisioning-test
   (testing "a same-key retry before a database's provisioning starts in the first create gets 409 workspace_busy, never the 500 that says to delete the workspace"

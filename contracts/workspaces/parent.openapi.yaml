@@ -223,6 +223,9 @@ paths:
             whitespace (#86825).
 
             Also a `name` longer than 254 UTF-16 code units (#87214, decision 0022).
+
+            Also a `reader_workspace_id` that does not exist, that another user created, or that does not have every
+            one of the databases `provisioned`.
           content:
             text/plain: { schema: { type: string } }
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
@@ -232,7 +235,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: |
-            Two cases. Only the first has `error-code` in its body.
+            Three cases. Only the first has `error-code` in its body.
 
             `"error-code": "workspace_busy"` (#86825, decisions 0020 and 0033): the request carries an
             `Idempotency-Key`, and a create or delete of the workspace with that key is still running. `message` is
@@ -257,7 +260,11 @@ paths:
               name, already exists.
             - SQL Server (#86801): a login or a database user with the workspace user's name, or a schema with the
               output namespace's name, already exists.
-          x-pr: [86587, 86601, 86797, 86798, 86801, 86825, 87217, 87242]
+
+            No `error-code`: the workspace that `reader_workspace_id` names lost its login for a database while the
+            create ran. The new workspace is cleaned up as after any failure. Create again with another reader, or with
+            none.
+          x-pr: [86587, 86601, 86797, 86798, 86801, 86825, 87217, 87242, 90916]
           content:
             application/json:
               schema:
@@ -528,7 +535,8 @@ paths:
         "400":
           description: |
             The body failed validation (`ValidationError`), the database is not eligible for workspaces, or it has
-            no synced schemas. The last two answer the plain-text message.
+            no synced schemas, or the workspace's reader does not have the database `provisioned`. The last three
+            answer the plain-text message.
           content:
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
             text/plain: { schema: { type: string } }
@@ -548,7 +556,8 @@ paths:
             `"error-code": "workspace_database_not_provisioned"` or `"workspace_has_no_databases"`: see
             `WorkspaceDatabaseConflict`. Nothing was changed, and waiting does not help.
 
-            No `error-code`: the warehouse refused the provisioning, as for createWorkspace. The body has
+            No `error-code`: the warehouse refused the provisioning, or the workspace's reader lost its login for the
+            database during the request, as for createWorkspace. The body has
             `cleanup_required: false`: the database was removed from the workspace again.
           content:
             application/json:
@@ -1025,6 +1034,16 @@ components:
           uniqueItems: true
           description: A repeated id is not rejected up front; it fails the create with a 500 from a unique constraint.
           items: { type: integer, minimum: 1 }
+        reader_workspace_id:
+          x-status: hardening
+          x-pr: [90916]
+          type: [integer, "null"]
+          minimum: 1
+          description: |
+            Another workspace of the same user, with every one of the databases `provisioned` (400 otherwise). Its
+            warehouse logins can read the output namespaces of the new workspace, also of a database added later. On
+            Postgres this covers the tables that the new workspace's user makes later. Its own `input_schemas` and
+            config do not change. Delete the two workspaces in any order.
 
     WorkspaceStatus:
       type: string
@@ -1089,7 +1108,7 @@ components:
     Workspace:
       type: object
       additionalProperties: false
-      required: [id, name, creator, created_at, updated_at]
+      required: [id, name, creator, reader_workspace_id, created_at, updated_at]
       x-source: EE/api/workspace_manager.clj:70
       properties:
         id: { type: integer }
@@ -1105,6 +1124,13 @@ components:
             last_name: { type: [string, "null"] }
             email: { type: string }
             common_name: { type: [string, "null"] }
+        reader_workspace_id:
+          x-status: hardening
+          x-pr: [90916]
+          type: [integer, "null"]
+          description: |
+            The workspace whose warehouse logins can read the output namespaces of this one. Null when the create named
+            none, and after that workspace is deleted.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         databases:

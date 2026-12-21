@@ -137,11 +137,27 @@
   [t]
   (false? (:workspace/cleanup? (ex-data t))))
 
+(defn- grant-to-reader!
+  "Grant the login of the Workspace `reader-id` for `db` read access on `schema`, the output schema of another
+  workspace, with the reader's row locked, so that no teardown of its login runs meanwhile. Throws a 409 when the reader
+  has no provisioned login for the Database any more, also when it is deleted. Does nothing when `reader-id` is nil."
+  [provisioner driver db reader-id schema]
+  (when reader-id
+    (let [refuse!   (fn []
+                      (throw (ex-info "The workspace that reader_workspace_id names is no longer provisioned for this database."
+                                      {:status-code 409, :workspace_id reader-id, :database_id (:id db)})))
+          reader-of (fn []
+                      (or (some #(when (and (= (:id db) (:database_id %)) (= :provisioned (:status %))) %)
+                                (ws.db/workspace-databases reader-id))
+                          (refuse!)))]
+      (with-workspace-database-lock (:id (reader-of))
+        (grant! provisioner driver db (provisioned-workspace (reader-of)) [schema])))))
+
 (defn- provision-locked!
   "The work of [[provision-workspace-database!]], under the per-row lock. When init's error says that it left nothing
   to tear down, deletes the row and returns that error; that return commits the delete with the lock's transaction,
   where a throw would roll it back. Throws any other failure, after tearing down what init and grant made."
-  [workspace-database-id provisioner]
+  [workspace-database-id provisioner reader-id]
   (let [wsd (ws.db/workspace-database workspace-database-id)]
     (when-not wsd
       (throw (ex-info "WorkspaceDatabase not found" {:id workspace-database-id})))
@@ -176,6 +192,7 @@
             refusal)
         (do (try
               (grant! provisioner driver db ws-details schemas)
+              (grant-to-reader! provisioner driver db reader-id (:schema ws-details))
               (catch Throwable t
                 (cleanup!)
                 (throw t)))
@@ -190,15 +207,17 @@
 
 (defn provision-workspace-database!
   "Provision an isolated output schema and user for a `:provisioning`
-  WorkspaceDatabase row. State transitions: `:provisioning` -> `:provisioned`
+  WorkspaceDatabase row, readable by the login of the Workspace `reader-id`, or
+  by no other workspace when that is nil. Pass the reader that the caller
+  checked: the Workspace row names none once the reader is deleted. State transitions: `:provisioning` -> `:provisioned`
   on success, or back to `:unprovisioned` on failure. An init failure that
   leaves nothing to tear down deletes the row instead, before the per-row lock is
   released: a teardown waiting on that lock then finds no row, and destroys
   nothing."
-  [workspace-database-id provisioner]
+  [workspace-database-id provisioner reader-id]
   (when-let [refusal (try
                        (with-workspace-database-lock workspace-database-id
-                         (provision-locked! workspace-database-id provisioner))
+                         (provision-locked! workspace-database-id provisioner reader-id))
                        (catch Throwable t
                          (workspace-database/update-workspace-database! workspace-database-id {:status     :unprovisioned
                                                                                                :updated_at (mi/current-timestamp)})
@@ -283,8 +302,9 @@
   ([wsd-id]
    (provision-single! wsd-id dispatching-provisioner))
   ([wsd-id provisioner]
-   (workspace-database/transition-workspace-database! wsd-id :unprovisioned :provisioning)
-   (provision-workspace-database! wsd-id provisioner)))
+   (let [{:keys [workspace_id]} (ws.db/workspace-database wsd-id)]
+     (workspace-database/transition-workspace-database! wsd-id :unprovisioned :provisioning)
+     (provision-workspace-database! wsd-id provisioner (:reader_workspace_id (ws.db/workspace workspace_id))))))
 
 (defn deprovision-single!
   "Flip a single WorkspaceDatabase to `:deprovisioning` and deprovision it synchronously.
@@ -302,11 +322,12 @@
   ([workspace-id]
    (provision-workspace! workspace-id dispatching-provisioner))
   ([workspace-id provisioner]
-   (let [triggered (workspace-database/transition-workspace-databases! workspace-id :unprovisioned :provisioning)]
+   (let [reader-id (:reader_workspace_id (ws.db/workspace workspace-id))
+         triggered (workspace-database/transition-workspace-databases! workspace-id :unprovisioned :provisioning)]
      (when (pos? triggered)
        (doseq [id (ws.db/workspace-database-ids-with-status workspace-id :provisioning)]
          (try
-           (provision-workspace-database! id provisioner)
+           (provision-workspace-database! id provisioner reader-id)
            (catch Throwable t
              (log/warnf t "Failed to provision WorkspaceDatabase %s" id)))))
      triggered)))

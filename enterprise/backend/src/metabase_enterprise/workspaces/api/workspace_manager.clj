@@ -39,7 +39,8 @@
 (def ^:private CreateWorkspaceParams
   [:map {:closed true}
    [:name         WorkspaceName]
-   [:database_ids [:sequential {:min 1} ::lib.schema.id/database]]])
+   [:database_ids [:sequential {:min 1} ::lib.schema.id/database]]
+   [:reader_workspace_id {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private UpdateWorkspaceParams
   [:map {:closed true}
@@ -83,6 +84,7 @@
    [:id          ms/PositiveInt]
    [:name        ms/NonBlankString]
    [:creator     [:maybe CreatorResponse]]
+   [:reader_workspace_id [:maybe ms/PositiveInt]]
    [:created_at  DateTimeWithTimeZone]
    [:updated_at  DateTimeWithTimeZone]
    ;; Both the list and GET /:id endpoints hydrate `:databases`; it stays
@@ -103,7 +105,7 @@
 
 (defn- present-workspace [workspace]
   (some-> workspace
-          (select-keys [:id :name :creator :created_at :updated_at :databases])
+          (select-keys [:id :name :creator :reader_workspace_id :created_at :updated_at :databases])
           (update :creator present-creator)
           (m/update-existing :databases #(mapv present-workspace-database %))))
 
@@ -140,6 +142,11 @@
    never a 200: the database's status code, or 500, with `message` and
    `cleanup_required`, true when the workspace was kept and must be deleted to
    finish the teardown.
+
+   `reader_workspace_id` names another workspace of the current user, which must have
+   every one of the databases (400 otherwise). Its warehouse logins can read the
+   output schemas of the new workspace. This includes tables made later, but on
+   Redshift not the ones that the new workspace's own login makes.
 
    Send an `Idempotency-Key` header to make the request safe to retry. The key must be
    1 to 255 characters, not blank, with no leading or trailing whitespace; otherwise

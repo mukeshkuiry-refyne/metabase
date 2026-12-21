@@ -1,0 +1,39 @@
+databaseChangeLog:
+  - changeSet:
+      id: r4vn8c
+      author: nvoxland
+      comment: Add workspace.reader_workspace_id, the workspace that can read this one's output
+      changes:
+        - addColumn:
+            tableName: workspace
+            columns:
+              - column:
+                  name: reader_workspace_id
+                  type: int
+                  remarks: The workspace whose warehouse logins can read the output schemas of this one
+
+  - changeSet:
+      id: x2jq6m
+      author: nvoxland
+      comment: Index workspace.reader_workspace_id
+      changes:
+        - createIndex:
+            tableName: workspace
+            indexName: idx_workspace_reader_workspace_id
+            columns:
+              - column:
+                  name: reader_workspace_id
+      rollback: # not needed, dropping the column drops its index
+
+  - changeSet:
+      id: b9ft5k
+      author: nvoxland
+      comment: Clear workspace.reader_workspace_id when that workspace is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: workspace
+            baseColumnNames: reader_workspace_id
+            referencedTableName: workspace
+            referencedColumnNames: id
+            constraintName: fk_workspace_reader_workspace_id
+            onDelete: SET NULL

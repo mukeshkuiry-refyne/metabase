@@ -989,11 +989,11 @@
         gate!      (fn [wsd-id]
                      (deliver at-gate wsd-id)
                      (deref release 30000 nil))]
-    (fn [wsd-id provisioner]
+    (fn [wsd-id provisioner reader-id]
       (let [first? (= 1 (swap! calls inc))]
         (when (and first? (= where :before))
           (gate! wsd-id))
-        (let [result (provision! wsd-id provisioner)]
+        (let [result (provision! wsd-id provisioner reader-id)]
           (when (and first? (= where :after))
             (gate! wsd-id))
           result)))))
@@ -1280,3 +1280,140 @@
                    "the refused DELETE left the create alone")))
            (finally
              (deliver release true))))))))
+
+;;; ------------------------------------------- Reader workspace ------------------------------------------------
+
+(defn- granting-provisioner
+  "A provisioner whose output schemas and logins carry the id of the row, and that adds `[login schemas]` of each grant
+  to the vector in `grants`."
+  [grants]
+  (reify provisioning/Provisioner
+    (details  [_ _ _ ws]         {:schema (str "out_" (:id ws)) :database_details {:user (str "login_" (:id ws))}})
+    (init!    [_ _ _ _]          nil)
+    (grant!   [_ _ _ ws schemas] (swap! grants conj [(-> ws :database_details :user) schemas]) nil)
+    (revoke!  [_ _ _ _ _]        nil)
+    (destroy! [_ _ _ _]          nil)))
+
+(defn- wsd-id
+  "The id of the row of `ws` for the Database with `database-id`."
+  [ws database-id]
+  (t2/select-one-pk :model/WorkspaceDatabase :workspace_id (:id ws) :database_id database-id))
+
+(defn- do-with-eligible-databases!
+  "Call `f` with the ids of two Databases eligible for workspaces and the atom of a [[granting-provisioner]]."
+  [f]
+  (let [database {:engine :postgres :details {} :settings {:database-enable-workspaces true}}
+        grants   (atom [])]
+    (mt/with-temp [:model/Database {db-1 :id} database
+                   :model/Database {db-2 :id} database
+                   :model/Table    _          {:db_id db-1 :schema "public" :active true}
+                   :model/Table    _          {:db_id db-2 :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (with-redefs [provisioning/dispatching-provisioner (granting-provisioner grants)]
+          (f db-1 db-2 grants))))))
+
+(defn- create!
+  "Create a workspace of `user` on `database-ids` that names `reader`, if any."
+  ([user database-ids]
+   (create! user database-ids nil))
+  ([user database-ids reader]
+   (ws/create-workspace! {:name                (mt/random-name)
+                          :creator_id          (mt/user->id user)
+                          :database_ids        database-ids
+                          :reader_workspace_id (:id reader)})))
+
+(deftest reader-workspace-test
+  (do-with-eligible-databases!
+   (fn [db-1 db-2 grants]
+     (let [reader (create! :crowberto [db-1 db-2])
+           _      (reset! grants [])
+           ws     (create! :crowberto [db-1] reader)
+           login  #(str "login_" (wsd-id %1 %2))
+           schema #(str "out_" (wsd-id %1 %2))]
+       (testing "the reader's login gets read access on the new output schema"
+         (is (= (:id reader) (:reader_workspace_id ws)))
+         (is (= [[(login ws db-1) ["public"]]
+                 [(login reader db-1) [(schema ws db-1)]]]
+                @grants)))
+       (testing "and on the one of a database that is added later"
+         (reset! grants [])
+         (ws/add-workspace-database! (:id ws) db-2)
+         (is (= [[(login ws db-2) ["public"]]
+                 [(login reader db-2) [(schema ws db-2)]]]
+                @grants)))
+       (testing "the reader's own input schemas do not change"
+         (is (= #{["public"]} (into #{} (map :input_schemas) (:databases (ws/get-workspace (:id reader)))))))
+       (testing "a workspace that names no reader grants nothing to another"
+         (reset! grants [])
+         (let [other (create! :crowberto [db-1])]
+           (is (= [[(login other db-1) ["public"]]] @grants))))
+       (testing "deleting the reader leaves the workspace, without a reader"
+         (ws/delete-workspace! (:id reader))
+         (is (=? {:reader_workspace_id nil :databases [{:status :provisioned} {:status :provisioned}]}
+                 (ws/get-workspace (:id ws)))))))))
+
+(deftest refused-reader-workspace-test
+  (do-with-eligible-databases!
+   (fn [db-1 db-2 grants]
+     (let [reader   (create! :crowberto [db-1])
+           refused? (fn [message thunk]
+                      (let [before (t2/select-pks-set :model/WorkspaceDatabase)]
+                        (reset! grants [])
+                        (is (=? {:status-code 400} (ex-data (is (thrown-with-msg? ExceptionInfo message (thunk))))))
+                        (is (= [] @grants))
+                        (is (= before (t2/select-pks-set :model/WorkspaceDatabase)))))]
+       (testing "a workspace that does not exist"
+         (refused? #"must name a workspace that you created" #(create! :crowberto [db-1] {:id Integer/MAX_VALUE})))
+       (testing "a workspace of another creator"
+         (refused? #"must name a workspace that you created" #(create! :rasta [db-1] reader)))
+       (testing "a workspace without one of the databases"
+         (refused? #"is not provisioned for every database" #(create! :crowberto [db-1 db-2] reader)))
+       (testing "adding a database that the reader does not have"
+         (let [ws (create! :crowberto [db-1] reader)]
+           (refused? #"is not provisioned for every database" #(ws/add-workspace-database! (:id ws) db-2))))
+       (testing "a workspace whose database is not provisioned"
+         (t2/update! :model/WorkspaceDatabase :id (wsd-id reader db-1) {:status :teardown_failed})
+         (refused? #"is not provisioned for every database" #(create! :crowberto [db-1] reader)))))))
+
+(deftest reader-workspace-torn-down-during-the-create-test
+  (testing "the create fails and leaves nothing when the reader loses its login before the grant"
+    (do-with-eligible-databases!
+     (fn [db-1 _db-2 grants]
+       (let [reader (create! :crowberto [db-1])
+             stub   (granting-provisioner grants)]
+         (with-redefs [provisioning/dispatching-provisioner
+                       (reify provisioning/Provisioner
+                         (details  [_ driver db ws] (provisioning/details stub driver db ws))
+                         (init!    [_ _ _ _]        (t2/update! :model/WorkspaceDatabase :id (wsd-id reader db-1)
+                                                                {:status :teardown_failed}))
+                         (grant!   [_ _ _ _ _]      nil)
+                         (revoke!  [_ _ _ _ _]      nil)
+                         (destroy! [_ _ _ _]        nil))]
+           (is (=? {:status-code 409 :cleanup_required false}
+                   (ex-data (is (thrown-with-msg? ExceptionInfo #"no longer provisioned"
+                                                  (create! :crowberto [db-1] reader)))))))
+         (is (= [(:id reader)] (t2/select-fn-vec :workspace_id :model/WorkspaceDatabase :database_id db-1))))))))
+
+(deftest reader-workspace-removed-during-the-create-test
+  (doseq [[change remove-login!] {"loses the database" (fn [reader database-id] (ws/remove-workspace-database! (:id reader) database-id))
+                                  "is deleted"         (fn [reader _database-id] (ws/delete-workspace! (:id reader)))}]
+    (testing (str "the create is refused when the reader " change " after its check and before the grant")
+      (do-with-committed-databases!
+       (fn [db-1 db-2]
+         (let [stub (granting-provisioner (atom []))]
+           (with-redefs [provisioning/dispatching-provisioner stub]
+             (let [reader (create! :crowberto [db-1 db-2])]
+               (with-redefs [provisioning/dispatching-provisioner
+                             (reify provisioning/Provisioner
+                               (details  [_ driver db ws] (provisioning/details stub driver db ws))
+                               ;; on a connection of its own, as a request on another thread
+                               (init!    [_ _ _ _]        (binding [t2.connection/*current-connectable* nil]
+                                                            (remove-login! reader db-1)))
+                               (grant!   [_ _ _ _ _]      nil)
+                               (revoke!  [_ _ _ _ _]      nil)
+                               (destroy! [_ _ _ _]        nil))]
+                 (is (=? {:status-code 409 :cleanup_required false}
+                         (try
+                           (create! :crowberto [db-1] reader)
+                           (catch ExceptionInfo e (ex-data e))))))
+               (is (not (t2/exists? :model/WorkspaceDatabase :database_id db-1)))))))))))
