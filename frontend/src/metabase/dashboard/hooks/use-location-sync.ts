@@ -4,7 +4,7 @@ import { usePrevious } from "react-use";
 import { omit } from "underscore";
 
 import type { Location } from "metabase/router";
-import { useNavigate } from "metabase/router";
+import { getRouterLocation, useNavigate } from "metabase/router";
 import { parseHashOptions, stringifyHashOptions } from "metabase/utils/browser";
 import { isNullOrUndefined } from "metabase/utils/types";
 
@@ -72,10 +72,14 @@ export const useLocationSync = <
     if (latestValue !== previousValue) {
       onChange(latestValue);
 
+      // The hash can change after this render, so we read it at the time of the write (metabase#61741)
+      const currentHash = getRouterLocation()?.hash ?? location.hash;
+      const currentHashOptions = parseHashOptions(currentHash);
+
       const updatedOptions = isEmptyOrDefault(latestValue, key)
-        ? omit(hashOptions, key)
+        ? omit(currentHashOptions, key)
         : {
-            ...hashOptions,
+            ...currentHashOptions,
             [key]: latestValue,
           };
 
@@ -84,7 +88,7 @@ export const useLocationSync = <
 
       // The effect reads `location` and replaces it, so a replace that lands on
       // the same URL would re-enter it through the resulting location change.
-      if (hash !== location.hash) {
+      if (hash !== currentHash) {
         navigate(
           { ...location, hash },
           { replace: true, state: location.state },
