@@ -1574,8 +1574,9 @@
                                          (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
          :structured-output (merge structured {:result-type :query} chart-keys)}
         (let [instruction-text (chart-instructions (:query-id structured))]
-          {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type column-settings)
-                                           instruction-text)
+          {:output            (tool-output
+                               (structured->chart-xml structured (:chart-id chart) chart-type column-settings)
+                               instruction-text)
            :structured-output (merge structured
                                      {:result-type   :query
                                       :chart-link    (:chart-link chart)
