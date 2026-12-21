@@ -150,6 +150,24 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/Workspace :worktree_id worktree-id))
 
+(defn- worktree-workspace-id-query
+  "The query for the id of the Workspace of the remote sync worktree with `worktree-id`."
+  [worktree-id]
+  ^:allow-subquery {:select [:id]
+                    :from   [(t2/table-name :model/Workspace)]
+                    :where  [:= :worktree_id worktree-id]})
+
+(mu/defn worktree-workspace-database :- [:maybe [:map {:closed true}
+                                                 [:output_namespace :string]
+                                                 [:database_details :map]]]
+  "The output namespace and the login of the Database with `database-id` in the Workspace of the remote sync worktree
+  with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  (t2/select-one [:model/WorkspaceDatabase :output_namespace :database_details]
+                 :database_id  database-id
+                 :workspace_id [:in (worktree-workspace-id-query worktree-id)]))
+
 (mu/defn insert-worktree-workspace! :- ms/PositiveInt
   "Insert the Workspace of the remote sync worktree with `worktree-id` and return its id."
   [worktree-id    :- ms/PositiveInt

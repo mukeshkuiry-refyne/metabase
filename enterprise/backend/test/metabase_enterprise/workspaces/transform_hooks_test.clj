@@ -43,10 +43,11 @@
             "schema and collision-resistant name come from the to-spec; other target keys are preserved")))))
 
 (defn- with-workspace-for-test-db!
-  "Make the test database write to `output-schema`, so `db-workspace-namespace`
-   returns it, run `body-fn`, undo it on the way out."
+  "Make the transforms of the test database write to `output-schema` in the default worktree, run `body-fn`, undo it on
+  the way out, and delete the remappings that `body-fn` left. No transform runs in another worktree."
   [output-schema body-fn]
-  (workspaces.tu/with-workspace-db! (mt/id) output-schema body-fn))
+  (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace #(when (= (mt/id) %) {:schema output-schema})]
+    (workspaces.tu/do-with-remappings-in-the-default-worktree! body-fn)))
 
 (deftest workspace-target-end-to-end-test
   (testing "end-to-end against the test app DB"

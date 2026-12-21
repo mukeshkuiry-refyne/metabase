@@ -3,8 +3,8 @@
 
    The workspaces that this instance makes, and their per-database configs, live in the
    `:model/Workspace` and `:model/WorkspaceDatabase` rows. The workspace that a remote sync
-   worktree of this instance uses is a row with a `worktree_id`, which only
-   [[metabase-enterprise.workspaces.worktree-workspace]] reads and writes. Mutations go through [[create-workspace!]],
+   worktree of this instance uses is a row with a `worktree_id`, which
+   [[metabase-enterprise.workspaces.worktree-workspace]] writes. The others are changed through [[create-workspace!]],
    [[add-workspace-database!]], [[remove-workspace-database!]] and [[delete-workspace!]].
    Provisioning operations are synchronous: the caller waits until the warehouse work
    completes.
@@ -61,14 +61,17 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.login :as ws.login]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as app-db]
    [metabase.app-db.sql-errors :as sql-errors]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
 
@@ -82,11 +85,38 @@
   [database-id]
   (ws.db/database-has-workspace-databases? database-id))
 
+(defn- current-workspace-database
+  "What the workspace of the worktree this thread works in holds for the Database with `db-id`, or nil when the worktree
+  has none for it. The default worktree never has one."
+  [db-id]
+  (when (app-db/non-default-worktree?)
+    (ws.db/worktree-workspace-database (app-db/worktree-id) db-id)))
+
 (mu/defn db-workspace-namespace :- [:maybe [:map {:closed true} [:schema ms/NonBlankString]]]
-  "Where the transforms of the Database with `db-id` write, as `{:schema <schema>}`, or `nil` when they write their own
-  targets, as they always do. A map, so that other kinds of isolation can add keys."
-  [_db-id :- ::lib.schema.id/database]
-  nil)
+  "Where the transforms of the Database with `db-id` write in the worktree this thread works in, as
+  `{:schema <schema>}`, or `nil` when they write their own targets, as they do in the default worktree. A map, so that
+  other kinds of isolation can add keys."
+  [db-id :- ::lib.schema.id/database]
+  (when-let [{schema :output_namespace} (current-workspace-database db-id)]
+    {:schema schema}))
+
+(defenterprise worktree-workspace-details
+  "EE impl: the details of `database` with the login of the workspace of the worktree this thread works in, or nil when
+  the worktree has no workspace for it. Throws a 400 when the Database's additional JDBC options set a login, since the
+  connection would use that one instead, and when `database` is a routing destination of a Database that the worktree
+  has a workspace for, since the workspace's login is one of the router. Deliberately ungated on premium features: a
+  token expiry must not give the worktree the Database's own login."
+  :feature :none
+  [{:keys [details router-database-id] :as database}]
+  (when (some-> router-database-id current-workspace-database)
+    (throw (ex-info (tru "This worktree has a workspace for a database that uses database routing, so it cannot connect to the destination databases.")
+                    {:status-code 400, :database-id (:id database)})))
+  (when-let [{login :database_details} (current-workspace-database (:id database))]
+    (when-let [option (ws.login/additional-options-login details)]
+      (throw (ex-info (tru "The database {0} sets {1} in its additional JDBC connection options, so a worktree cannot connect with the login of its workspace. Remove it from the connection settings of the database."
+                           (pr-str (:name database)) option)
+                      {:status-code 400, :database-id (:id database)})))
+    (ws.login/login-details details login)))
 
 (defn list-remappings
   "Return the TableRemapping rows of the worktree this thread works in, ordered by id."

@@ -360,39 +360,43 @@
     (mt/test-driver :postgres
       (mt/with-premium-features (conj features :writable-connection)
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}
-                         :model/Card     {card-id :id}  (get-in (subjects) ["card" :subject])]
-            (let [{:keys [inputs expectations]} (get (subjects) "card")
-                  body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
+          (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}]
+            (let [{:keys [subject inputs expectations]} (get (subjects) "card")
+                  ;; for a card of the worktree that this thread works in
+                  save! (fn [status]
+                          (mt/with-temp [:model/Card {card-id :id} subject]
+                            (mt/user-http-request :crowberto :post status "ee/card-test"
+                                                  {:card_id card-id :name "My test"
+                                                   :inputs inputs :expectations expectations})))]
               (testing "premise: the test database has no writable connection"
                 (is (nil? (write-data-details))))
               (ws.tu/with-workspace-db!
                 other-db "ws_other"
                 (fn []
                   (is (=? {:error-code "card-test.shared-write-login"}
-                          (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))))
+                          (save! 422)))))
               (testing "control: with a workspace schema of its own, the test database is exempt"
                 (ws.tu/with-workspace-db!
                   (mt/id) "ws_data_test"
                   (fn []
                     (mt/with-model-cleanup [:model/CardTest]
-                      (mt/user-http-request :crowberto :post 200 "ee/card-test" body))))))))))))
+                      (save! 200))))))))))))
 
 (deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
   (testing "the workspace exemption does not cover database routing"
     (mt/test-driver :postgres
       (data-testing.test-util/with-test-features (conj features :database-routing)
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (mt/with-temp [:model/Card           {card-id :id} (get-in (subjects) ["card" :subject])
-                         :model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}]
-            (let [{:keys [inputs expectations]} (get (subjects) "card")]
+          (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+            (let [{:keys [subject inputs expectations]} (get (subjects) "card")]
               (ws.tu/with-workspace-db!
                 (mt/id) "ws_data_test"
                 (fn []
-                  (is (=? {:error-code "card-test.routing-database"}
-                          (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                                {:card_id card-id :name "My test"
-                                                 :inputs inputs :expectations expectations}))))))))))))
+                  (mt/with-temp [:model/Card {card-id :id} subject]
+                    (is (=? {:error-code "card-test.routing-database"}
+                            (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                                  {:card_id card-id :name "My test"
+                                                   :inputs inputs :expectations expectations})))))))))))))
 
 (deftest ^:synchronized can-run-is-false-and-the-refusal-given-on-a-database-that-refuses-tests-test
   (testing "the read endpoints give the database's refusal, and `can_run` false, where it refuses every test"
@@ -401,41 +405,42 @@
         (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}]
                 (select-keys (subjects) ["card" "transform" "segment" "measure"])]
           (testing test-type
-            (mt/with-temp [subject-model {subject-id :id} subject
-                           test-model    {test-id :id}    {subject-key   subject-id
-                                                           :name         "Saved earlier"
-                                                           :inputs       inputs
-                                                           :expectations expectations}]
-              (let [path   (str "ee/" test-type "-test")
-                    answer (fn []
+            (let [path   (str "ee/" test-type "-test")
+                  ;; the answer for a test of the worktree that this thread works in
+                  answer (fn []
+                           (mt/with-temp [subject-model {subject-id :id} subject
+                                          test-model    {test-id :id}    {subject-key   subject-id
+                                                                          :name         "Saved earlier"
+                                                                          :inputs       inputs
+                                                                          :expectations expectations}]
                              (let [one    (mt/user-http-request :crowberto :get 200 (str path "/" test-id))
                                    listed (first (mt/user-http-request :crowberto :get 200 path
                                                                        (keyword (str test-type "-id")) subject-id))]
                                {:can-run  [(:can_run one) (:can_run listed)]
                                 :refusals (mapv #(some-> % :database_refusal (select-keys [:error_code :database_id]))
-                                                [one listed])}))
-                    refused (fn [error-type]
-                              (let [refusal {:error_code (str test-type "-test." error-type) :database_id (mt/id)}]
-                                {:can-run [false false] :refusals [refusal refusal]}))]
-                (mt/with-premium-features (conj features :writable-connection)
-                  (testing "no writable connection"
-                    (is (= (refused "shared-write-login") (answer))))
-                  (testing "a writable connection that copies the default one"
-                    (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details
-                                                                      (assoc (:details (mt/db))
-                                                                             :write-data-connection true)}
-                      (is (= (refused "shared-write-login") (answer)))))
-                  (testing "a workspace schema stands in for the writable connection"
-                    (ws.tu/with-workspace-db!
-                      (mt/id) "ws_data_test"
-                      (fn []
-                        (is (= {:can-run [true true] :refusals [nil nil]} (answer)))))))
-                (data-testing.test-util/with-test-features (conj features :database-routing)
-                  (testing "control: a writable connection of its own"
-                    (is (= {:can-run [true true] :refusals [nil nil]} (answer))))
-                  (testing "database routing"
-                    (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
-                      (is (= (refused "routing-database") (answer))))))))))))))
+                                                [one listed])})))
+                  refused (fn [error-type]
+                            (let [refusal {:error_code (str test-type "-test." error-type) :database_id (mt/id)}]
+                              {:can-run [false false] :refusals [refusal refusal]}))]
+              (mt/with-premium-features (conj features :writable-connection)
+                (testing "no writable connection"
+                  (is (= (refused "shared-write-login") (answer))))
+                (testing "a writable connection that copies the default one"
+                  (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details
+                                                                    (assoc (:details (mt/db))
+                                                                           :write-data-connection true)}
+                    (is (= (refused "shared-write-login") (answer)))))
+                (testing "a workspace schema stands in for the writable connection"
+                  (ws.tu/with-workspace-db!
+                    (mt/id) "ws_data_test"
+                    (fn []
+                      (is (= {:can-run [true true] :refusals [nil nil]} (answer)))))))
+              (data-testing.test-util/with-test-features (conj features :database-routing)
+                (testing "control: a writable connection of its own"
+                  (is (= {:can-run [true true] :refusals [nil nil]} (answer))))
+                (testing "database routing"
+                  (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+                    (is (= (refused "routing-database") (answer)))))))))))))
 
 (deftest ^:synchronized a-suite-run-reports-these-refusals-and-reads-privileges-once-test
   (mt/test-driver :postgres
