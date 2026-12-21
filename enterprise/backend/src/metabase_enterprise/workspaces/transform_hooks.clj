@@ -5,7 +5,10 @@
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
-   [metabase.premium-features.core :refer [defenterprise]]))
+   [metabase.app-db.core :as app-db]
+   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.util.i18n :refer [tru]]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -13,6 +16,13 @@
   "Point `target` at the workspace to-spec: its schema and name replace the target's."
   [target {to-schema :schema to-name :name}]
   (assoc target :schema to-schema :name to-name))
+
+(defenterprise worktree-writable-database-ids
+  "Enterprise impl: the Databases of the workspace of the remote sync worktree of this thread. Without the workspaces
+   feature the OSS fallback says that there are none, so nothing runs in the worktree."
+  :feature :workspaces
+  []
+  (ws.db/worktree-workspace-database-ids (app-db/worktree-id)))
 
 (defenterprise workspace-transform-target
   "Enterprise impl of the read-only transform-target hook.
@@ -38,9 +48,20 @@
     (retarget target (ws.table-remapping/transform-target-remapping db-id target))
     target))
 
+(defenterprise check-workspace-copy!
+  "Enterprise impl. Ungated on premium features, like [[workspace-transform-target]]."
+  :feature :none
+  [db-id target copy]
+  (ws.db/lock-worktree! (app-db/worktree-id))
+  (when-not (= (select-keys copy [:schema :name])
+               (select-keys (workspace-transform-target db-id target) [:schema :name]))
+    (throw (ex-info (tru "The workspace of this worktree changed while the transform ran. Run the transform again.")
+                    {:status-code 409, :database-id db-id})))
+  nil)
+
 (defenterprise record-workspace-target-remapping!
-  "Enterprise impl: record the `TableRemapping` from the canonical transform `target` to its
-   workspace copy via [[ws.table-remapping/add-transform-target-mapping!]] (idempotent, so a row
+  "Enterprise impl: record the `TableRemapping` from the canonical transform `target` to `copy`, its
+   workspace copy, via [[ws.table-remapping/add-transform-target-mapping!]] (idempotent, so a row
    from an earlier successful run stays as it was). A run calls this only once its write has
    returned, so a run that fails before writing leaves the canonical table's remapping state
    unchanged.
@@ -49,9 +70,17 @@
    the QP middleware (see `metabase-enterprise.workspaces.query-processor.middleware`).
    Deliberately ungated on premium features, like [[workspace-transform-target]]."
   :feature :none
-  [db-id target]
-  (when (some? (ws/db-workspace-namespace db-id))
+  [db-id target copy]
+  (t2/with-transaction [_conn]
+    (check-workspace-copy! db-id target copy)
     (ws.table-remapping/add-transform-target-mapping! db-id target))
+  nil)
+
+(defenterprise forget-workspace-target-remapping!
+  "Enterprise impl. Ungated on premium features, like [[workspace-transform-target]]."
+  :feature :none
+  [db-id target]
+  (ws.table-remapping/remove-transform-target-mapping! db-id target)
   nil)
 
 (defenterprise rewrite-native-sql-for-workspace
@@ -62,7 +91,7 @@
    Short-circuits when no remappings are active for `db-id`.
 
    Deliberately ungated on premium features. See [[workspace-transform-target]] for the
-   rationale -- if a workspace child has `TableRemapping` rows, isolation must engage
+   rationale -- if a worktree has `TableRemapping` rows, isolation must engage
    regardless of token state."
   :feature :none
   [driver db-id sql]

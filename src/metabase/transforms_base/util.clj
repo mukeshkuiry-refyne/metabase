@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
@@ -329,11 +330,17 @@
   (record-run-changes-of! :model/Transform transform-id changes))
 
 (mu/defn save-watermark! :- :nil
-  "Commits the incremental transforms :hi watermark value to the appdb."
-  [transform-id        :- ::lib.schema.id/transform
+  "Commits the :hi watermark value of a run of the incremental `transform` to the appdb. Throws a 409, and saves nothing,
+  when the run wrote to a workspace copy and the workspace has changed since: the next run then writes to another table,
+  which must be filled from the beginning."
+  [transform           :- ::transforms-base.schema/transform
    source-range-params :- [:maybe ::transforms-base.schema/source-range-params]]
   (let [hi-value (:value (:hi source-range-params))]
-    (update-transform! transform-id {:last_checkpoint_value (some-> hi-value encode-checkpoint-value)})
+    (t2/with-transaction [_conn]
+      (when-let [canonical (:workspace-canonical-target transform)]
+        (transforms-base.workspace-hooks/check-workspace-copy!
+         (transforms-base.i/target-db-id transform) canonical (:target transform)))
+      (update-transform! (:id transform) {:last_checkpoint_value (some-> hi-value encode-checkpoint-value)}))
     nil))
 
 (mu/defn save-run-checkpoint-range! :- [:maybe :int]
@@ -610,6 +617,23 @@
     (target-table-exists? (update transform :target #(transforms-base.workspace-hooks/workspace-transform-target db-id %)))
     (target-table-exists? transform)))
 
+(mu/defn writable-database-ids :- [:maybe [:set ::lib.schema.id/database]]
+  "The ids of the only Databases that a transform run in the remote sync worktree of this thread can write to, or nil in
+  the default worktree, where a run writes to any."
+  []
+  (when (mdb/non-default-worktree?)
+    (transforms-base.workspace-hooks/worktree-writable-database-ids)))
+
+(mu/defn check-target-writable! :- :nil
+  "Throws a 400 when this thread works in a remote sync worktree whose runs cannot write to the target Database of
+  `transform`."
+  [transform :- ::transforms-base.schema/transform]
+  (let [db-id        (transforms-base.i/target-db-id transform)
+        writable-ids (writable-database-ids)]
+    (when (and writable-ids (not (contains? writable-ids db-id)))
+      (throw (ex-info (i18n/tru "This worktree has no workspace for the database that the transform writes to, so the transform cannot write there.")
+                      {:status-code 400, :database-id db-id})))))
+
 (mu/defn resolve-workspace-target :- ::transforms-base.schema/transform
   "Rewrite `transform`'s `:target` to the table it writes to. On a workspaced database that is the
   workspace's copy, and the canonical target is kept as `:workspace-canonical-target` so
@@ -626,11 +650,12 @@
 (mu/defn record-workspace-target-remapping! :- :nil
   "Record the workspace `TableRemapping` for a transform whose target [[resolve-workspace-target]]
   rewrote to a workspace copy. The post-run sync in [[complete-execution!]] syncs the canonical table, and
-  reads the workspace copy's metadata through it. A no-op for a transform that wasn't rewritten."
+  reads the workspace copy's metadata through it. Throws a 409 when the workspace has changed since the transform was
+  rewritten. A no-op for a transform that wasn't rewritten."
   [transform :- ::transforms-base.schema/transform]
   (when-let [canonical (:workspace-canonical-target transform)]
     (transforms-base.workspace-hooks/record-workspace-target-remapping!
-     (transforms-base.i/target-db-id transform) canonical))
+     (transforms-base.i/target-db-id transform) canonical (:target transform)))
   nil)
 
 (defn- canonicalize-target
@@ -700,54 +725,27 @@
     (table/update-tables! [{:id (:id table) :active false}])
     nil))
 
-(defn- isolated-drop-target
-  "Resolve `target` to the physical warehouse table to drop.
-
-  A `table_remapping` row for the target decides the table whenever one exists: the drop names the
-  copy the row records, the table reads of the target go to. The hook is then not called.
-
-  With no row, [[transforms-base.workspace-hooks/workspace-transform-target]] decides. For a
-  database with a workspace schema it returns the copy the transform would write to (a transform
-  whose runs all failed has no row, but may have left a copy behind). The workspace user can only
-  DROP inside the workspace schema, so the drop must name the copy. The hook throws a 409 when
-  another target's row already holds that copy name, and nothing is dropped. For a database with
-  no workspace schema it returns `target` unchanged, and the drop names the canonical table."
-  [db-id target]
-  (if-let [copy (ws.table-remapping/workspace-remap-schema+name db-id (select-keys target [:schema :name]))]
-    (merge target copy)
-    (transforms-base.workspace-hooks/workspace-transform-target db-id target)))
-
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
-  deactivate its app-db Table row.
+  "Drop the table that a transform writes to, and deactivate its app-db Table row.
 
-  [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
-  `table_remapping` row for the target decides it whenever one exists. With no row, the drop names the workspace copy for a database with a workspace
-  schema, and throws a 409 when another target's row already holds that copy name. For a database
-  with no workspace schema, it names the canonical table. A throw leaves the warehouse and the app-db Table row unchanged.
-
-  The app-db Table row to deactivate is the canonical `:target`, since that is what sync
-  surfaces. It is deactivated when the drop names the canonical table, and when a
-  `table_remapping` row records the copy the row stands in for. With no such row (every run
-  failed), for a database with a workspace schema, the Table row is the live canonical warehouse
-  table, which the drop did not touch, so it stays active."
+  In a remote sync worktree with a workspace for the Database that table is the worktree's own copy of the target. The
+  Table row then stays as it is, since it describes the table of the main app, and the worktree reads that table again.
+  Throws a 400 in a worktree other than the default one that has no workspace for the Database."
   [{:keys [id target], :as transform} :- ::transforms-base.schema/transform]
   (when target
     (let [database-id (transforms-base.i/target-db-id transform)]
       (when database-id
         (if-let [{driver :engine :as database} (when (transforms-base.db/database-exists? database-id)
                                                  (driver.u/lib-database database-id))]
-          (let [target      (update target :type keyword)
-                drop-target (isolated-drop-target database-id target)]
-            (driver.conn/with-write-connection
+          (let [_           (check-target-writable! transform)
+                target      (update target :type keyword)
+                drop-target (transforms-base.workspace-hooks/workspace-transform-target database-id target)]
+            (driver.conn/with-transform-run-connection
               (driver/drop-transform-target! driver database drop-target))
-            (if (or (= drop-target target)
-                    (ws.table-remapping/workspace-remap-schema+name
-                     database-id (select-keys target [:schema :name])))
+            (if (= drop-target target)
               (do (log/info "Deactivating  target " (pr-str target) "for transform" id)
                   (deactivate-table! database target))
-              (log/infof "Not deactivating target %s for transform %d: no remapping records a workspace copy behind it"
-                         (pr-str target) id)))
+              (transforms-base.workspace-hooks/forget-workspace-target-remapping! database-id target)))
           (log/warnf "Skipping drop of transform target %s for transform %d: database %d not found"
                      (pr-str target) id database-id))))))
 

@@ -328,7 +328,7 @@
                     (table-index/mark-unverified-running-indexes-failed!
                      running-indexes
                      "Index status could not be verified after the transform completed.")))))
-            (transforms-base.u/save-watermark! (:id transform) source-range-params)
+            (transforms-base.u/save-watermark! transform source-range-params)
             (when-not full-create?
               (transforms-base.u/record-workspace-target-remapping! transform))
             ;; Deregister before the terminal write: once the row is inactive, the next heartbeat would otherwise

@@ -17,6 +17,15 @@
   [_driver _db-id sql]
   sql)
 
+(defenterprise worktree-writable-database-ids
+  "The set of ids of the Databases that a transform run in the remote sync worktree of this thread, other than the
+   default one, can write to: those that the worktree has a workspace for.
+
+   OSS / no-workspace fallback: none."
+  metabase-enterprise.workspaces.transform-hooks
+  []
+  #{})
+
 (defenterprise workspace-transform-target
   "The target a transform targeting `target` on `db-id` would write to, without recording
    anything. On a workspaced database that is the workspace's remapped copy; checks such as
@@ -28,8 +37,26 @@
   target)
 
 (defenterprise record-workspace-target-remapping!
-  "Record the `TableRemapping` from the canonical `target` on `db-id` to the workspace copy
-  [[workspace-transform-target]] resolves it to. Idempotent.
+  "Record the `TableRemapping` from the canonical `target` on `db-id` to `copy`, the workspace copy that a run wrote.
+  Idempotent. Throws a 409 when the workspace has changed since, as [[check-workspace-copy!]] does.
+
+  OSS / no-workspace fallback: no-op."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _target _copy]
+  nil)
+
+(defenterprise check-workspace-copy!
+  "Throws a 409 unless `copy` is still what [[workspace-transform-target]] resolves the canonical `target` on `db-id`
+  to. It is not once the worktree's workspace writes to another schema or is gone. Otherwise the workspace stays as it
+  is until the current transaction ends.
+
+  OSS / no-workspace fallback: no-op."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _target _copy]
+  nil)
+
+(defenterprise forget-workspace-target-remapping!
+  "Delete the `TableRemapping` of the canonical `target` on `db-id`, whose workspace copy is gone.
 
   OSS / no-workspace fallback: no-op."
   metabase-enterprise.workspaces.transform-hooks

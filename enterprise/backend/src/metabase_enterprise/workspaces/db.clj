@@ -168,6 +168,13 @@
                  :database_id  database-id
                  :workspace_id [:in (worktree-workspace-id-query worktree-id)]))
 
+(mu/defn worktree-workspace-database-ids :- [:set ::lib.schema.id/database]
+  "The ids of the Databases in the Workspace of the remote sync worktree with `worktree-id`."
+  [worktree-id :- ms/PositiveInt]
+  (or (t2/select-fn-set :database_id :model/WorkspaceDatabase
+                        :workspace_id [:in (worktree-workspace-id-query worktree-id)])
+      #{}))
+
 (mu/defn insert-worktree-workspace! :- ms/PositiveInt
   "Insert the Workspace of the remote sync worktree with `worktree-id` and return its id."
   [worktree-id    :- ms/PositiveInt
