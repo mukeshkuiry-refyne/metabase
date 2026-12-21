@@ -848,9 +848,9 @@
 
 (mu/defn delete-fields-for-databases! :- :nil
   "Delete the Fields of the Tables of the Databases with `database-ids`, those of workspace isolation schemas included,
-  as those Databases are deleted, without reading
-  them or publishing events: the childless ones first, one statement per level of nesting, and none at all when the
-  Databases have no Fields, checked without a lock that would recreate the contention on MySQL."
+  as those Databases are deleted, without reading them or publishing events: the childless ones first, one statement
+  per level of nesting, and none at all when the Databases have no Fields, checked without a lock that would recreate
+  the contention on MySQL."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (mdb/with-isolated-schema-tables
     (when (warehouse-schema.db/fields-exist-for-databases? database-ids)
