@@ -1530,12 +1530,13 @@
 
 (defn- hidden-chart-instructions
   "What to tell the model about a query it asked not to show the user. Its chart is still made, so the model can add
-  it to a dashboard without another tool call."
-  [chart-id query-id]
+  it to a dashboard without another tool call. With `formatted?` the chart has column formats, so a link must open it."
+  [chart-id query-id formatted?]
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart")
+                                               (when formatted? chart-id))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 
@@ -1571,7 +1572,8 @@
                                     :column-settings column-settings)]
       (if-not show-chart?
         {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)
+                                                                    (some? column-settings)))
          :structured-output (merge structured {:result-type :query} chart-keys)}
         (let [instruction-text (chart-instructions (:query-id structured))]
           {:output            (tool-output
