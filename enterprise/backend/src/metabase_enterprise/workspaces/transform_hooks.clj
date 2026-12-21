@@ -4,8 +4,10 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
+   [metabase-enterprise.workspaces.table-copy :as table-copy]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as app-db]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]
    [toucan2.core :as t2]))
@@ -75,6 +77,14 @@
     (check-workspace-copy! db-id target copy)
     (ws.table-remapping/add-transform-target-mapping! db-id target))
   nil)
+
+(defenterprise sync-workspace-copy!
+  "Enterprise impl. Ungated on premium features, like [[workspace-transform-target]]."
+  :feature :none
+  [db-id target copy]
+  (letfn [(place [{:keys [schema], table-name :name}]
+            {:schema schema, :name table-name})]
+    (table-copy/sync-copy! (driver.u/lib-database db-id) (place target) (place copy))))
 
 (defenterprise forget-workspace-target-remapping!
   "Enterprise impl. Ungated on premium features, like [[workspace-transform-target]]."

@@ -55,6 +55,16 @@
   [_db-id _target _copy]
   nil)
 
+(defenterprise sync-workspace-copy!
+  "Sync `copy`, the table on `db-id` that a run in a remote sync worktree wrote in place of the canonical `target`, and
+  show it in the worktree as `target`. Returns the Table row of `target`, which stays as the main app has it, whether or
+  not the sync found the copy, or nil when a step of the sync failed.
+
+  OSS / no-workspace fallback: returns nil, since a run writes no copy."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _target _copy]
+  nil)
+
 (defenterprise forget-workspace-target-remapping!
   "Delete the `TableRemapping` of the canonical `target` on `db-id`, whose workspace copy is gone.
 
