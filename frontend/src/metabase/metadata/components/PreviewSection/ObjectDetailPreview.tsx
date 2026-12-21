@@ -89,8 +89,11 @@ const ObjectDetailPreviewBase = ({
 
   if (!data || !row || columns.length === 0) {
     return (
-      <Stack h="100%" justify="center" p="lg">
+      <Stack h="100%" justify="center" align="center" gap="sm" p="lg">
         <EmptyState title={t`No data to show`} />
+        {sampleQuery?.defaultFilterName != null && (
+          <DefaultFilterNote filterName={sampleQuery.defaultFilterName} />
+        )}
       </Stack>
     );
   }
@@ -151,15 +154,22 @@ function getDataSampleQuery(
 }
 
 function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
-  // do not generate a new query when metadata changes
+  // do not generate a new query when unrelated metadata changes,
+  // but compute once the required table and field metadata become available
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
   const metadataProviderRef = useRef(metadataProvider);
   metadataProviderRef.current = metadataProvider;
+  const hasMetadata =
+    Lib.tableOrCardMetadata(metadataProvider, tableId) != null &&
+    Lib.fieldMetadata(metadataProvider, fieldId) != null;
   const sampleQuery = useMemo(
-    () => getDataSampleQuery(metadataProviderRef.current, tableId, fieldId),
-    // databaseId is not read above, but it selects the provider held in the ref
+    () =>
+      hasMetadata
+        ? getDataSampleQuery(metadataProviderRef.current, tableId, fieldId)
+        : undefined,
+    // databaseId and hasMetadata select when the provider held in the ref is ready
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId],
+    [databaseId, hasMetadata, tableId, fieldId],
   );
   const query = sampleQuery?.type === "query" ? sampleQuery.query : undefined;
 

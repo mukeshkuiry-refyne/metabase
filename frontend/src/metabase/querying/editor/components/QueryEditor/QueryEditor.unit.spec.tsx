@@ -188,16 +188,24 @@ describe("QueryEditor", () => {
       expect(
         await screen.findByText("Add a filter on Created At (required)"),
       ).toBeInTheDocument();
+      expect(
+        screen.getByText("Add a filter on Created At to run this query"),
+      ).toBeInTheDocument();
       await userEvent.click(screen.getByTestId("run-button"));
       expect(
         fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
       ).toHaveLength(0);
     });
 
-    it("runs an edit of a question that predates the rule with no prompt, and sends its id", async () => {
+    it("runs a dirty edit of a question that predates the rule with no prompt, and sends its id", async () => {
       const savedCard = { ...TEST_CARD, id: 42, created_at: BEFORE_RULE };
+      const editedCard = {
+        ...TEST_CARD_WITH_AGGREGATION,
+        id: 42,
+        created_at: BEFORE_RULE,
+      };
       setup({
-        card: savedCard,
+        card: editedCard,
         db: createRequiredFilterDatabase(),
         requiredFilterOriginalCard: savedCard,
       });

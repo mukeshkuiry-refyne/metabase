@@ -1,10 +1,10 @@
 import { useElementSize } from "@mantine/hooks";
-import { type ComponentType, type ReactNode, useMemo } from "react";
-import { t } from "ttag";
+import type { ComponentType, ReactNode } from "react";
+import { c, t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { NativeQueryPreview } from "metabase/querying/notebook/components/NativeQueryPreview";
-import { getRequiredFilterState } from "metabase/querying/required-filter";
+import { getRequiredColumnName } from "metabase/querying/required-filter";
 import { Center, Flex, Modal } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
@@ -58,6 +58,7 @@ export function QueryEditor({
 }: QueryEditorProps) {
   const {
     question,
+    requiredFilter,
     editedQuestionId,
     error,
     result,
@@ -65,7 +66,7 @@ export function QueryEditor({
     selectedText,
     isLoading,
     isNative,
-    isRunnable: isQueryRunnable,
+    isRunnable,
     isRunning,
     isResultDirty,
     setQuestion,
@@ -93,18 +94,9 @@ export function QueryEditor({
     onRunQueryStart,
   });
 
-  const requiredFilterOptions = uiOptions?.requiredFilter;
-  const requiredFilter = useMemo(
-    () =>
-      requiredFilterOptions && question
-        ? getRequiredFilterState(
-            question,
-            requiredFilterOptions.originalQuestion,
-          )
-        : undefined,
-    [question, requiredFilterOptions],
-  );
-  const isRunnable = isQueryRunnable && !requiredFilter?.violation;
+  const requiredColumnName =
+    requiredFilter?.violation &&
+    getRequiredColumnName(question.query(), requiredFilter.violation);
 
   const { ref, height: availableHeight } = useElementSize();
 
@@ -179,6 +171,12 @@ export function QueryEditor({
               isRunnable={isRunnable}
               isRunning={isRunning}
               isResultDirty={isResultDirty}
+              emptyStateMessage={
+                requiredColumnName
+                  ? c("{0} is a column name")
+                      .t`Add a filter on ${requiredColumnName} to run this query`
+                  : undefined
+              }
               onRunQuery={runQuery}
               onCancelQuery={cancelQuery}
             />

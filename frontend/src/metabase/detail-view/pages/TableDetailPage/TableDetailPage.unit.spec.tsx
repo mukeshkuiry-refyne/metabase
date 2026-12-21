@@ -1,6 +1,7 @@
 import fetchMock, { type CallLog } from "fetch-mock";
 
 import {
+  getCallFirstStageFilters,
   setupAdhocQueryEndpoint,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
@@ -16,7 +17,6 @@ import {
 } from "__support__/ui";
 import {
   DetailViewNav,
-  getFirstStageFilters,
   getPkFilterValue,
 } from "metabase/detail-view/test-utils";
 import {
@@ -243,9 +243,7 @@ describe("TableDetailPage", () => {
     const [rowCall] = fetchMock.callHistory
       .calls("path:/api/dataset")
       .filter((call) => !String(call.options.body).includes("aggregation"));
-    expect(
-      getFirstStageFilters(JSON.parse(String(rowCall.options.body))),
-    ).toEqual([
+    expect(getCallFirstStageFilters(rowCall)).toEqual([
       defaultFilterMatcher(PRODUCTS.CREATED_AT),
       ["=", expect.anything(), ["field", expect.anything(), PRODUCTS.ID], "1"],
     ]);

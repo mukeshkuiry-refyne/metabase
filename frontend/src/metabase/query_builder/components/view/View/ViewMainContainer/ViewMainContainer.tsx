@@ -2,7 +2,7 @@ import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
 import { useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
-import { t } from "ttag";
+import { c } from "ttag";
 
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import CS from "metabase/css/core/index.css";
@@ -232,7 +232,8 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
           errorAction={<FixSqlQueryButton />}
           emptyStateMessage={
             requiredColumnName
-              ? t`Add a filter on ${requiredColumnName} to run this question`
+              ? c("{0} is a column name")
+                  .t`Add a filter on ${requiredColumnName} to run this question`
               : undefined
           }
           editSummary={handleEditSummary}

@@ -1,8 +1,29 @@
-import { renderWithProviders, screen } from "__support__/ui";
-import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
-import { createMockDataset } from "metabase-types/api/mocks";
+import fetchMock from "fetch-mock";
 
-import { VisualizationPreview } from "./NotebookStepPreview";
+import { createMockMetadata } from "__support__/metadata";
+import { setupAdhocQueryEndpoint } from "__support__/server-mocks";
+import { createMockEntitiesState } from "__support__/store";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
+import { getQuestionSteps } from "metabase/querying/notebook/utils/steps";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
+import {
+  BEFORE_RULE,
+  createNewRequiredFilterQuestion,
+  createRequiredFilterDatabase,
+} from "metabase/querying/required-filter/test-utils";
+import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import Question from "metabase-lib/v1/Question";
+import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+
+import { NotebookProvider } from "../../Notebook/context";
+
+import {
+  NotebookStepPreview,
+  VisualizationPreview,
+} from "./NotebookStepPreview";
 
 const PREVIEW_BORDERS_HEIGHT = 2;
 
@@ -58,5 +79,108 @@ describe("VisualizationPreview", () => {
       />,
     );
     expect(screen.getByText(message)).toBeInTheDocument();
+  });
+});
+
+type SetupOpts = {
+  stepType: "data" | "filter";
+  ordersOpts?: Partial<Parameters<typeof createRequiredFilterDatabase>[0]>;
+  preExistingCardId?: number;
+};
+
+function setupRequiredFilterPreview({
+  stepType,
+  ordersOpts,
+  preExistingCardId,
+}: SetupOpts) {
+  const database = createRequiredFilterDatabase(ordersOpts);
+  let question: Question;
+  let originalQuestion: Question | null = null;
+
+  if (preExistingCardId !== undefined) {
+    const metadata = createMockMetadata({ databases: [database] });
+    const provider = Lib.metadataProvider(database.id, metadata);
+    const tableQuery = Lib.queryFromTableOrCardMetadata(
+      provider,
+      checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID)),
+    );
+    originalQuestion = new Question(
+      createMockCard({
+        id: preExistingCardId,
+        created_at: BEFORE_RULE,
+        dataset_query: Lib.toJsQuery(tableQuery),
+      }),
+      metadata,
+    );
+    question = originalQuestion;
+  } else {
+    ({ question } = createNewRequiredFilterQuestion(ordersOpts));
+  }
+
+  const steps = getQuestionSteps(question, undefined, {});
+  const step = checkNotNull(steps.find((s) => s.type === stepType));
+  setupAdhocQueryEndpoint(createMockDataset());
+
+  renderWithProviders(
+    <NotebookProvider
+      requiredFilter={getRequiredFilterState(question, originalQuestion)}
+      editedQuestionId={preExistingCardId}
+    >
+      <NotebookStepPreview step={step} onClose={jest.fn<void, []>()} />
+    </NotebookProvider>,
+    {
+      storeInitialState: {
+        entities: createMockEntitiesState({ databases: [database] }),
+      },
+    },
+  );
+}
+
+describe("NotebookStepPreview required filters", () => {
+  it("blocks previewing the Data step when the table has a required filter default, without calling /api/dataset", () => {
+    setupRequiredFilterPreview({ stepType: "data" });
+
+    expect(screen.getByText("This table needs a filter")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Queries on Orders need a filter on Created At. Preview the Filter step or a later step instead.",
+      ),
+    ).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
+  });
+
+  it("allows previewing the Filter step when the required filter is satisfied", async () => {
+    setupRequiredFilterPreview({ stepType: "filter" });
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
+    });
+    expect(
+      screen.queryByText("This table needs a filter"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("blocks previewing a step when the required filter has no default value", () => {
+    setupRequiredFilterPreview({
+      stepType: "data",
+      ordersOpts: { required_filter_default: null },
+    });
+
+    expect(
+      screen.getByText(
+        "Queries on Orders need a filter on Created At. Add a filter on Created At to preview this step.",
+      ),
+    ).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
+  });
+
+  it("preserves exemptions for pre-existing saved questions when previewing the Data step", async () => {
+    setupRequiredFilterPreview({ stepType: "data", preExistingCardId: 42 });
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
+    });
+    const [call] = fetchMock.callHistory.calls("path:/api/dataset");
+    expect(new URL(call.url).searchParams.get("question-id")).toBe("42");
   });
 });

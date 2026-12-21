@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { useMount, usePrevious } from "react-use";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import {
   ActionButton,
@@ -31,7 +31,7 @@ import { getInitialEditorHeight } from "metabase/querying/components/NativeQuery
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import { SnippetSidebar } from "metabase/querying/components/SnippetSidebar";
 import { MODAL_TYPES } from "metabase/querying/constants";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import { getRequiredColumnName } from "metabase/querying/required-filter";
 import { connect, useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
@@ -71,6 +71,7 @@ import {
   getIsResultDirty,
   getMetadataDiff,
   getOriginalQuestion,
+  getPreExistingQuestionId,
   getRequiredFilterState,
   getResultsMetadata,
   getVisualizationSettings,
@@ -322,9 +323,10 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   } = props;
 
   const requiredFilter = useSelector(getRequiredFilterState);
-  const editedQuestionId = getPreExistingQuestionId(
-    useSelector(getOriginalQuestion),
-  );
+  const editedQuestionId = useSelector(getPreExistingQuestionId);
+  const requiredColumnName =
+    requiredFilter?.violation &&
+    getRequiredColumnName(question.query(), requiredFilter.violation);
 
   const dispatch = useDispatch();
   const visualizationResultProps = useVisualizationResultQBProps();
@@ -643,7 +645,8 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     isDirty &&
     (!isNative || !isResultDirty) &&
     fields.every((field) => field.display_name) &&
-    Lib.canSave(question.query(), question.type());
+    Lib.canSave(question.query(), question.type()) &&
+    !requiredFilter?.violation;
 
   const saveButtonTooltipLabel = useMemo(() => {
     if (
@@ -790,6 +793,12 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
                     )
                   }
                   errorAction={<FixSqlQueryButton />}
+                  emptyStateMessage={
+                    requiredColumnName
+                      ? c("{0} is a column name")
+                          .t`Add a filter on ${requiredColumnName} to run this model`
+                      : undefined
+                  }
                 />
               )}
             </DebouncedFrame>

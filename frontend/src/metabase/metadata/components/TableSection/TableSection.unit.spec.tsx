@@ -77,31 +77,20 @@ describe("TableSection", () => {
     expect(screen.queryByText("Sync options")).not.toBeInTheDocument();
   });
 
-  it("opens the required filter settings in a modal", async () => {
+  it("should not render a required filter button for a writable table with a required filter configured", () => {
     const createdAt = createOrdersCreatedAtField();
     setup({
       table: createOrdersTable({
+        can_write: true,
         fields: [createdAt],
         required_filter_field_id: createdAt.id,
       }),
     });
 
-    await userEvent.click(
-      screen.getByRole("button", { name: /Required filter/ }),
-    );
-
-    const modal = await screen.findByRole("dialog", {
-      name: "Required filter",
-    });
+    expect(screen.getByRole("button", { name: /Sorting/ })).toBeEnabled();
     expect(
-      within(modal).getByRole("combobox", { name: "Required field" }),
-    ).toBeInTheDocument();
-    expect(
-      within(modal).getByRole("button", { name: "Default value" }),
-    ).toBeInTheDocument();
-    expect(
-      within(modal).getByRole("combobox", { name: "Default segment" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Required filter/ }),
+    ).not.toBeInTheDocument();
   });
 
   describe("error handling", () => {

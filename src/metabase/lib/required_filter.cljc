@@ -12,6 +12,7 @@
    [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.literal :as lib.schema.literal]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
@@ -123,20 +124,115 @@
                       :table-id    (:id table)}
                field-visible? (assoc :field-id (:id field))))))
 
+(def ^:private partial-match-operators
+  #{"contains" "does-not-contain" "starts-with" "ends-with"})
+
+(def ^:private empty-string-operators
+  #{"is-empty" "not-empty"})
+
+(def ^:private ordered-operators
+  #{">" ">=" "<" "<=" "between"})
+
+(def ^:private equality-operators
+  #{"=" "!=" "in" "not-in"})
+
+(def ^:private relative-date-operators
+  #{"time-interval" "relative-time-interval"})
+
+(def ^:private nullity-operators
+  #{"is-null" "not-null"})
+
+(def ^:private time-comparison-operators
+  #{">" "<" "between"})
+
+(def ^:private date-comparison-operators
+  #{"=" ">" "<" "between"})
+
+(mu/defn- string-type? :- :boolean
+  [effective-type :- :keyword]
+  (or (isa? effective-type :type/Text)
+      (isa? effective-type :type/TextLike)))
+
+(mu/defn- valid-temporal-literal? :- :boolean
+  [effective-type :- :keyword
+   value          :- [:or :string number? :boolean]]
+  (boolean
+   (and (string? value)
+        (cond
+          (isa? effective-type :type/Time)     (mr/validate ::lib.schema.literal/string.time value)
+          (isa? effective-type :type/DateTime) (or (mr/validate ::lib.schema.literal/string.datetime value)
+                                                   (mr/validate ::lib.schema.literal/string.date value))
+          (isa? effective-type :type/Date)     (mr/validate ::lib.schema.literal/string.date value)
+          :else                                false))))
+
+(mu/defn- valid-ordered-default-args? :- :boolean
+  [effective-type :- :keyword
+   operator       :- :string
+   args           :- [:sequential [:or :string number? :boolean]]]
+  (cond
+    (isa? effective-type :type/Number)   (every? number? args)
+    (isa? effective-type :type/Time)     (and (contains? time-comparison-operators operator)
+                                              (every? #(valid-temporal-literal? effective-type %) args))
+    (isa? effective-type :type/HasDate)  (and (contains? date-comparison-operators operator)
+                                              (every? #(valid-temporal-literal? effective-type %) args))
+    :else                                false))
+
+(mu/defn- valid-equality-default-args? :- :boolean
+  [effective-type :- :keyword
+   operator       :- :string
+   args           :- [:sequential [:or :string number? :boolean]]]
+  (cond
+    (isa? effective-type :type/Boolean)  (and (= "=" operator)
+                                              (= 1 (count args))
+                                              (boolean? (first args)))
+    (isa? effective-type :type/Number)   (every? number? args)
+    (string-type? effective-type)        (every? string? args)
+    (isa? effective-type :type/Time)     false
+    (isa? effective-type :type/HasDate)  (and (= "=" operator)
+                                              (= 1 (count args))
+                                              (valid-temporal-literal? effective-type (first args)))
+    :else                                (every? string? args)))
+
+(mu/defn valid-required-filter-default-for-type? :- :boolean
+  "Whether `default`, a `::lib.schema.metadata/table.required-filter-default` map, fits a Field with `effective-type`."
+  [effective-type :- [:maybe :keyword]
+   default        :- [:maybe :map]]
+  (boolean
+   (when (and effective-type
+              (mr/validate ::lib.schema.metadata/table.required-filter-default default))
+     (let [{:keys [operator args]} default]
+       (cond
+         (contains? relative-date-operators operator) (isa? effective-type :type/HasDate)
+         (contains? partial-match-operators operator) (isa? effective-type :type/Text)
+         (contains? empty-string-operators operator)  (string-type? effective-type)
+         (contains? nullity-operators operator)       true
+         (contains? ordered-operators operator)       (valid-ordered-default-args? effective-type operator args)
+         (contains? equality-operators operator)      (valid-equality-default-args? effective-type operator args)
+         :else                                        false)))))
+
+(mu/defn required-filter-default-clause :- [:maybe ::lib.schema.expression/boolean]
+  "The MBQL 5 filter clause for `default` on `field`, or nil when `default` does not fit `field`."
+  [field   :- ::lib.schema.metadata/column
+   default :- [:maybe :map]]
+  (when (valid-required-filter-default-for-type? (or (:effective-type field) (:base-type field)) default)
+    (let [{:keys [operator args options]} default]
+      (case operator
+        "time-interval"
+        (let [[value unit] args]
+          (lib.fe-util/relative-date-filter-clause
+           field value (keyword unit) nil nil (select-keys options [:include-current])))
+
+        "relative-time-interval"
+        (let [[value unit offset-value offset-unit] args]
+          (lib.fe-util/relative-date-filter-clause
+           field value (keyword unit) offset-value (keyword offset-unit) {}))
+
+        (lib.fe-util/expression-clause-with-in (keyword operator) (into [field] args) (or options {}))))))
+
 (defn- default-filter-clause
   "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."
   [{:keys [table field]}]
-  (let [{default-type :type
-         :keys [value unit offset_value offset_unit include_current]} (:required-filter-default table)]
-    (when (and (= default-type "relative-date")
-               (isa? (:effective-type field) :type/HasDate))
-      (lib.fe-util/relative-date-filter-clause
-       field
-       value
-       (keyword unit)
-       offset_value
-       (some-> offset_unit keyword)
-       (when (some? include_current) {:include-current include_current})))))
+  (required-filter-default-clause field (:required-filter-default table)))
 
 (mr/def ::rule
   "The parts of a Table's rule that are in effect: the required field, the filter of its default value, and the default

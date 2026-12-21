@@ -38,9 +38,9 @@ export function createRequiredFilterRule({
   return {
     required_filter_field_id: fieldId,
     required_filter_default: {
-      type: "relative-date",
-      value: -30,
-      unit: "day",
+      type: "filter",
+      operator: "time-interval",
+      args: [-30, "day"],
     },
     required_filter_set_at: RULE_SET_AT,
     default_segment_id: DEFAULT_SEGMENT_ID,

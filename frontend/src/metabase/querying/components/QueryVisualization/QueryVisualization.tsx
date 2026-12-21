@@ -130,7 +130,7 @@ const VisualizationEmptyState = ({ message }: { message?: string }) => {
         <Box maw="3rem" mb="0.75rem">
           <img src={EmptyCodeResult} alt="Code prompt icon" />
         </Box>
-        {message == null && (
+        {message === undefined && (
           <Text c="text-secondary">
             {c("{0} refers to the keyboard shortcut")
               .jt`To run your code, click on the Run button or type ${(

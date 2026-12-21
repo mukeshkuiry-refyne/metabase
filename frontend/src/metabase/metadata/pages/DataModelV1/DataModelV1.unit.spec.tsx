@@ -710,6 +710,22 @@ describe("DataModelV1", () => {
   });
 
   describe("table section", () => {
+    it("should not render a required filter button for a writable table", async () => {
+      await setup();
+
+      await userEvent.click(
+        await findTablePickerTable(ORDERS_TABLE.display_name),
+      );
+      await waitForLoaderToBeRemoved();
+
+      expect(
+        within(getTableSection()).getByRole("button", { name: /Sorting/ }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: /Required filter/ }),
+      ).not.toBeInTheDocument();
+    });
+
     it("should allow to rescan field values", async () => {
       await setup();
 

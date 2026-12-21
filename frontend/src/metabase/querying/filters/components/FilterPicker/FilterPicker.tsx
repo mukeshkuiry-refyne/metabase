@@ -33,6 +33,8 @@ export type FilterPickerProps = {
   stageIndex: number;
   filter?: Lib.FilterClause;
   filterIndex?: number;
+  /** Pre-selects a column to open directly on its filter value editor. */
+  initialColumn?: Lib.ColumnMetadata;
 
   onSelect: (filter: Lib.Filterable) => void;
   onClose?: () => void;
@@ -49,6 +51,7 @@ export function FilterPicker({
   stageIndex,
   filter: initialFilter,
   filterIndex,
+  initialColumn,
   onSelect,
   onClose,
   onBack,
@@ -59,7 +62,7 @@ export function FilterPicker({
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
   const [column, setColumn] = useState(
-    getInitialColumn(query, stageIndex, filter),
+    () => initialColumn ?? getInitialColumn(query, stageIndex, filter),
   );
   const stageIndexes = useMemo(() => [stageIndex], [stageIndex]);
   const [initialExpressionClause, setInitialExpressionClause] =

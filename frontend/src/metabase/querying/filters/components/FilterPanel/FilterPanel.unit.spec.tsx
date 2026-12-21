@@ -1,24 +1,32 @@
 import { renderWithProviders, screen, within } from "__support__/ui";
-import { getRequiredFilterState } from "metabase/querying/required-filter";
+import {
+  type RequiredFilterState,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
 import { createNewRequiredFilterQuestion } from "metabase/querying/required-filter/test-utils";
+import type * as Lib from "metabase-lib";
 import type { Table } from "metabase-types/api";
 
 import { FilterPanel } from "./FilterPanel";
 
 type SetupOpts = {
   ordersOpts?: Partial<Table>;
+  requiredFilter?: RequiredFilterState;
 };
 
-function setup({ ordersOpts }: SetupOpts = {}) {
+function setup({ ordersOpts, requiredFilter }: SetupOpts = {}) {
   const { question } = createNewRequiredFilterQuestion(ordersOpts);
+  const onChange = jest.fn<void, [Lib.Query]>();
 
   renderWithProviders(
     <FilterPanel
       query={question.query()}
-      requiredFilter={getRequiredFilterState(question, null)}
-      onChange={jest.fn()}
+      requiredFilter={requiredFilter ?? getRequiredFilterState(question, null)}
+      onChange={onChange}
     />,
   );
+
+  return { onChange };
 }
 
 function getPill(name: string) {
@@ -38,6 +46,14 @@ describe("FilterPanel", () => {
     ).toBeNull();
     expect(
       segmentPill && within(segmentPill).getByLabelText("Remove"),
+    ).toBeInTheDocument();
+  });
+
+  it("allows removing the filter when the rule is not enforced (pre-existing question)", () => {
+    setup({ requiredFilter: { isEnforced: false, violation: null } });
+    const requiredPill = getPill("Created At is in the previous 30 days");
+    expect(
+      requiredPill && within(requiredPill).getByLabelText("Remove"),
     ).toBeInTheDocument();
   });
 });

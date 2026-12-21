@@ -1,15 +1,18 @@
 import { createMockMetadata } from "__support__/metadata";
+import { getFirstStageFilters } from "__support__/server-mocks";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
 import type { Card, Table } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
-import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+import { ORDERS, ORDERS_ID, PEOPLE_ID } from "metabase-types/api/mocks/presets";
 
 import {
   AFTER_RULE,
   BEFORE_RULE,
+  DEFAULT_SEGMENT_ID,
   createRequiredFilterDatabase,
+  defaultFilterMatcher,
 } from "./test-utils";
 
 import {
@@ -17,6 +20,7 @@ import {
   getRequiredColumnName,
   getRequiredFilterState,
   isLockedRequiredFilter,
+  withNewQueryDefaults,
   withRequiredFilterDefault,
 } from ".";
 
@@ -137,6 +141,103 @@ describe("withRequiredFilterDefault", () => {
   });
 });
 
+describe("withNewQueryDefaults", () => {
+  it("adds only the required filter default and names it when there is no default segment", () => {
+    const { query } = setup({ ordersOpts: { default_segment_id: null } });
+    const result = withNewQueryDefaults(query);
+
+    expect(result).toMatchObject({
+      type: "query",
+      defaultFilterName: "Created At is in the previous 30 days",
+    });
+    expect(Lib.filters(result.query, 0)).toHaveLength(1);
+    expect(getFirstStageFilters(Lib.toJsQuery(result.query))).toEqual([
+      defaultFilterMatcher(ORDERS.CREATED_AT),
+    ]);
+  });
+
+  it("adds only the default segment with no defaultFilterName when there is no required filter", () => {
+    const { query } = setup({
+      ordersOpts: {
+        required_filter_field_id: null,
+        required_filter_default: null,
+        required_filter_set_at: null,
+      },
+    });
+    const result = withNewQueryDefaults(query);
+
+    expect(result).toMatchObject({
+      type: "query",
+      defaultFilterName: null,
+    });
+    expect(Lib.filters(result.query, 0)).toHaveLength(1);
+    expect(getFirstStageFilters(Lib.toJsQuery(result.query))).toEqual([
+      ["segment", expect.anything(), DEFAULT_SEGMENT_ID],
+    ]);
+  });
+
+  it("adds both the default segment and required filter default once, naming the required filter", () => {
+    const { query } = setup();
+    const result = withNewQueryDefaults(query);
+
+    expect(result).toMatchObject({
+      type: "query",
+      defaultFilterName: "Created At is in the previous 30 days",
+    });
+    expect(Lib.filters(result.query, 0)).toHaveLength(2);
+    expect(getFirstStageFilters(Lib.toJsQuery(result.query))).toEqual(
+      expect.arrayContaining([
+        ["segment", expect.anything(), DEFAULT_SEGMENT_ID],
+        defaultFilterMatcher(ORDERS.CREATED_AT),
+      ]),
+    );
+  });
+
+  it.each<{ label: string; ordersOpts: Partial<Table> }>([
+    {
+      label: "without a default segment",
+      ordersOpts: {
+        required_filter_default: null,
+        default_segment_id: null,
+      },
+    },
+    {
+      label: "with a default segment",
+      ordersOpts: {
+        required_filter_default: null,
+      },
+    },
+  ])(
+    "needs a value when the required filter has no default ($label)",
+    ({ ordersOpts }) => {
+      const { query } = setup({ ordersOpts });
+      const result = withNewQueryDefaults(query);
+
+      expect(result).toMatchObject({ type: "needs-value", query });
+      expect(
+        result.type === "needs-value" &&
+          getRequiredColumnName(query, result.violation),
+      ).toBe("Created At");
+    },
+  );
+
+  it("returns the query as given on an ordinary table with no defaults", () => {
+    const { query } = setup({
+      ordersOpts: {
+        required_filter_field_id: null,
+        required_filter_default: null,
+        required_filter_set_at: null,
+        default_segment_id: null,
+      },
+    });
+    expect(withNewQueryDefaults(query)).toEqual({
+      type: "query",
+      query,
+      defaultFilterName: null,
+    });
+  });
+});
+
 describe("getPreExistingQuestionId", () => {
   it("is the id of a question that predates the rule", () => {
     const { originalQuestion } = setup({
@@ -150,5 +251,32 @@ describe("getPreExistingQuestionId", () => {
       savedCard: { id: 1, created_at: AFTER_RULE },
     });
     expect(getPreExistingQuestionId(originalQuestion)).toBeUndefined();
+  });
+
+  it("is undefined when an edited pre-existing question changes its source table", () => {
+    const database = createRequiredFilterDatabase();
+    const metadata = createMockMetadata({ databases: [database] });
+    const provider = Lib.metadataProvider(database.id, metadata);
+    const ordersQuery = Lib.queryFromTableOrCardMetadata(
+      provider,
+      checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID)),
+    );
+    const peopleQuery = Lib.queryFromTableOrCardMetadata(
+      provider,
+      checkNotNull(Lib.tableOrCardMetadata(provider, PEOPLE_ID)),
+    );
+    const originalQuestion = new Question(
+      createMockCard({
+        id: 1,
+        created_at: BEFORE_RULE,
+        dataset_query: Lib.toJsQuery(ordersQuery),
+      }),
+      metadata,
+    );
+    const editedOnOtherTable = originalQuestion.setQuery(peopleQuery);
+
+    expect(
+      getPreExistingQuestionId(originalQuestion, editedOnOtherTable),
+    ).toBeUndefined();
   });
 });

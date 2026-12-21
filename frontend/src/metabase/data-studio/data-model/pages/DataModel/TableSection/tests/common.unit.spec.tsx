@@ -1,8 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import * as DataStudioAnalytics from "metabase/common/data-studio/analytics";
 import {
+  createMockCollection,
   createMockDatabase,
   createMockSegment,
   createMockTable,
@@ -207,12 +210,16 @@ describe("TableSection", () => {
         },
       });
 
-      expect(screen.getByText("Required filter")).toBeInTheDocument();
+      expect(
+        screen.getByText("Required filter and default segment"),
+      ).toBeInTheDocument();
       expect(
         screen.getByRole("combobox", { name: "Required field" }),
       ).toBeDisabled();
       expect(
-        screen.getByRole("button", { name: "Default value" }),
+        screen.getByRole("button", {
+          name: "Default value (optional) No default value",
+        }),
       ).toBeDisabled();
       expect(
         screen.getByRole("combobox", { name: "Default segment" }),
@@ -272,6 +279,165 @@ describe("TableSection", () => {
       ).toHaveAttribute("href", "/data-studio/transforms/12");
       expect(
         screen.queryByText("Transform does not exist anymore"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("required filter and default segment", () => {
+    it.each([
+      ["unpublished", null],
+      ["published", createMockCollection()],
+    ])(
+      "renders the section and helper text in Details for %s tables",
+      (_, collection) => {
+        if (collection !== null) {
+          setupCollectionByIdEndpoint({ collections: [collection] });
+        }
+        setup({
+          table: createMockTable({
+            collection,
+            fields: [createOrdersCreatedAtField()],
+          }),
+        });
+
+        expect(
+          screen.getByText("Required filter and default segment"),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "New questions on this table must filter on this field. Existing questions are not changed.",
+          ),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "New questions start with this segment. People can remove it.",
+          ),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("shows a Create a segment link when the table has no segments and the user is an admin, and tracks clicks", async () => {
+      const trackSpy = jest.spyOn(
+        DataStudioAnalytics,
+        "trackSegmentCreateStarted",
+      );
+      try {
+        const database = createMockDatabase({ id: 7 });
+        setup({
+          database,
+          table: createMockTable({
+            id: 42,
+            db_id: 7,
+            schema: "analytics",
+            db: database,
+            collection: null,
+          }),
+          segments: [],
+          isAdmin: true,
+        });
+
+        expect(
+          screen.getByText("This table has no segments yet."),
+        ).toBeInTheDocument();
+        const createLink = screen.getByRole("link", {
+          name: "Create a segment",
+        });
+        expect(createLink).toHaveAttribute(
+          "href",
+          "/data-studio/data/database/7/schema/7:analytics/table/42/segments/new",
+        );
+
+        await userEvent.click(createLink);
+
+        expect(trackSpy).toHaveBeenCalledTimes(1);
+        expect(trackSpy).toHaveBeenCalledWith("data_studio_segments", 42);
+      } finally {
+        trackSpy.mockRestore();
+      }
+    });
+
+    it("shows the Create a segment link for an entitled data analyst when the table has no segments", () => {
+      setup({
+        table: createMockTable({ collection: null }),
+        segments: [],
+        isAdmin: false,
+        isDataAnalyst: true,
+        tokenFeatures: { advanced_permissions: true },
+      });
+
+      expect(
+        screen.getByText("This table has no segments yet."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Create a segment" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the Create a segment link on published tables when remote sync is writable", () => {
+      const collection = createMockCollection();
+      setupCollectionByIdEndpoint({ collections: [collection] });
+      setup({
+        table: createMockTable({ collection }),
+        segments: [],
+        isAdmin: true,
+        remoteSyncType: "read-write",
+      });
+
+      expect(
+        screen.getByText("This table has no segments yet."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Create a segment" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the Create a segment link on unpublished tables under read-only remote sync", () => {
+      setup({
+        table: createMockTable({ collection: null }),
+        segments: [],
+        isAdmin: true,
+        remoteSyncType: "read-only",
+      });
+
+      expect(
+        screen.getByText("This table has no segments yet."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Create a segment" }),
+      ).toBeInTheDocument();
+    });
+
+    it("hides the Create a segment link for users without Data Studio segment write access", () => {
+      setup({
+        table: createMockTable({ collection: null }),
+        segments: [],
+        isAdmin: false,
+        isDataAnalyst: false,
+      });
+
+      expect(
+        screen.getByText("This table has no segments yet."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Create a segment" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("hides the Create a segment link on published tables under read-only remote sync", () => {
+      const collection = createMockCollection();
+      setupCollectionByIdEndpoint({ collections: [collection] });
+      setup({
+        table: createMockTable({ collection }),
+        segments: [],
+        isAdmin: true,
+        remoteSyncType: "read-only",
+      });
+
+      expect(
+        screen.getByText("This table has no segments yet."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Create a segment" }),
       ).not.toBeInTheDocument();
     });
   });

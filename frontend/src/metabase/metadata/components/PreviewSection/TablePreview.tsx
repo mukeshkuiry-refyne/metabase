@@ -78,8 +78,11 @@ const TablePreviewBase = (props: Props) => {
 
   if (!data || data.length === 0) {
     return (
-      <Stack h="100%" justify="center" p="lg">
+      <Stack h="100%" justify="center" align="center" gap="sm" p="lg">
         <EmptyState title={t`No data to show`} />
+        {previewQuery?.defaultFilterName != null && (
+          <DefaultFilterNote filterName={previewQuery.defaultFilterName} />
+        )}
       </Stack>
     );
   }
@@ -114,16 +117,27 @@ function useDataSample({
   pkFields,
   tableId,
 }: Props) {
-  // do not generate a new query when metadata changes
+  // do not generate a new query when unrelated metadata changes,
+  // but compute once the required table and field metadata become available
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
   const metadataProviderRef = useRef(metadataProvider);
   metadataProviderRef.current = metadataProvider;
+  const hasMetadata =
+    Lib.tableOrCardMetadata(metadataProvider, tableId) != null &&
+    Lib.fieldMetadata(metadataProvider, fieldId) != null;
   const previewQuery = useMemo(
     () =>
-      getPreviewQuery(metadataProviderRef.current, tableId, fieldId, pkFields),
-    // databaseId is not read above, but it selects the provider held in the ref
+      hasMetadata
+        ? getPreviewQuery(
+            metadataProviderRef.current,
+            tableId,
+            fieldId,
+            pkFields,
+          )
+        : undefined,
+    // databaseId and hasMetadata select when the provider held in the ref is ready
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId, pkFields],
+    [databaseId, hasMetadata, tableId, fieldId, pkFields],
   );
   const query = previewQuery?.type === "query" ? previewQuery.query : undefined;
 

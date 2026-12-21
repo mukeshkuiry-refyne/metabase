@@ -14,6 +14,7 @@ type QueryEditorVisualizationProps = {
   isRunnable: boolean;
   isRunning: boolean;
   isResultDirty: boolean;
+  emptyStateMessage?: string;
   onRunQuery: () => Promise<void>;
   onCancelQuery: () => void;
 };
@@ -26,6 +27,7 @@ export function QueryEditorVisualization({
   isRunnable,
   isRunning,
   isResultDirty,
+  emptyStateMessage,
   onRunQuery,
   onCancelQuery,
 }: QueryEditorVisualizationProps) {
@@ -42,6 +44,7 @@ export function QueryEditorVisualization({
         isResultDirty={isResultDirty}
         isNativeEditorOpen={isNative}
         isDirtyStateShownForError={!isNative}
+        emptyStateMessage={emptyStateMessage}
         runQuestionQuery={onRunQuery}
         cancelQuery={onCancelQuery}
       />

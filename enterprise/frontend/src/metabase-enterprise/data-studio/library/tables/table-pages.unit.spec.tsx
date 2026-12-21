@@ -279,6 +279,18 @@ describe("published table pages", () => {
   });
 
   describe("fields", () => {
+    it("does not render a required filter button for a writable table", async () => {
+      setup(`${overviewUrl(ORDERS_ID)}/fields`);
+
+      const tableSection = within(await screen.findByTestId("table-section"));
+      expect(
+        await tableSection.findByRole("button", { name: /Sorting/ }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: /Required filter/ }),
+      ).not.toBeInTheDocument();
+    });
+
     it("closes the field details and the preview, and keeps the preview closed for the next field", async () => {
       setup(`${overviewUrl(ORDERS_ID)}/fields`);
 

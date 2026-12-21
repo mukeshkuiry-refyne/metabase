@@ -20,6 +20,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
+import { getRequiredFilterState } from "../../../../../store/selectors";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
@@ -141,7 +142,10 @@ export function ViewTitleHeaderRightSide({
     return t`Clear cache and refresh`;
   }, [isRunning, cacheStrategyType]);
 
-  const canSave = Lib.canSave(question.query(), question.type());
+  const requiredFilter = useSelector(getRequiredFilterState);
+  const canSave =
+    Lib.canSave(question.query(), question.type()) &&
+    !requiredFilter?.violation;
   const isSaveDisabled = !canSave;
   const isBrandNew = !isSaved && !result && queryBuilderMode === "notebook";
   const saveTooltip = getSaveTooltip(question);

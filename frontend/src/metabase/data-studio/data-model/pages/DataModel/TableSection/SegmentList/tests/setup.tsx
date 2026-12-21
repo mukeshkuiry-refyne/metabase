@@ -1,8 +1,15 @@
+import {
+  type Dispatch,
+  type SetStateAction,
+  useLayoutEffect,
+  useState,
+} from "react";
+
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders } from "__support__/ui";
+import { act, renderWithProviders } from "__support__/ui";
 import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import type { EnterpriseSettings, Segment, Table } from "metabase-types/api";
@@ -66,11 +73,31 @@ export function setup({
     });
   }
 
-  renderWithProviders(
-    <Route path="/" element={<SegmentList table={mockTable} />} />,
-    {
-      withRouter: true,
-      storeInitialState: state,
+  let setCurrentTable: Dispatch<SetStateAction<Table>> | undefined;
+
+  function Harness() {
+    const [currentTable, setTable] = useState(mockTable);
+
+    useLayoutEffect(() => {
+      setCurrentTable = setTable;
+      return () => {
+        setCurrentTable = undefined;
+      };
+    }, [setTable]);
+
+    return <SegmentList table={currentTable} />;
+  }
+
+  renderWithProviders(<Route path="/" element={<Harness />} />, {
+    withRouter: true,
+    storeInitialState: state,
+  });
+
+  return {
+    rerenderTable: (overrides: Partial<Table>) => {
+      act(() => {
+        setCurrentTable?.((prev) => ({ ...prev, ...overrides }));
+      });
     },
-  );
+  };
 }
