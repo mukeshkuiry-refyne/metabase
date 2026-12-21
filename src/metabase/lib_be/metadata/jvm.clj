@@ -248,8 +248,10 @@
   ":metadata/column joins Dimension and FieldValues by default; namespace their columns so we can distinguish them from
   the columns coming back from Field."
   [_model]
-  {:model/Dimension   "dimension"
-   :model/FieldValues "values"})
+  {:model/Dimension                                             "dimension"
+   :model/FieldValues                                           "values"
+   ;; Toucan finds the namespace of a column by the relation that the app DB reports for it
+   :metabase.warehouse-schema.models.field-values/worktree-view "values"})
 
 (methodical/defmethod t2.query/apply-kv-arg [#_model          :metadata/column
                                              #_resolved-query clojure.lang.IPersistentMap

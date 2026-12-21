@@ -4,10 +4,11 @@
    [metabase.premium-features.core :refer [defenterprise]]))
 
 (defenterprise call-with-display-context
-  "Invoke `thunk` with workspace remapping suppressed. Used by display-only paths
+  "Invoke `thunk` with workspace remapping suppressed. Used by reads that must see the canonical tables, such as those
+  of the values stored for the main app's Fields, and by display-only paths
   (the QB's `POST /api/dataset/native` SQL preview, anywhere we surface compiled
   SQL to the user) so users see canonical-schema SQL instead of the workspace
-  isolation schema. The query still executes against the isolation schema at
+  isolation schema. A preview's query still executes against the isolation schema at
   warehouse time -- this only affects what the user *sees* in the SQL preview.
 
   OSS fallback: just calls the thunk. EE impl binds

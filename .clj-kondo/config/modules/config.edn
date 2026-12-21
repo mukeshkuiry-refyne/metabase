@@ -3827,6 +3827,7 @@
            sync.analyze
            util
            warehouses
+           workspaces
            xrays}
    :model-exports #{:model/Dimension
                     :model/Field
