@@ -4,7 +4,7 @@ import {
   type TableRequiredFilterDefaultArg,
   type TableRequiredFilterDefaultOperator,
   type TableRequiredFilterDefaultUnit,
-} from "metabase-types/api";
+} from "../api/table";
 
 const TABLE_REQUIRED_FILTER_DEFAULT_UNIT_SET: ReadonlySet<string> = new Set(
   TABLE_REQUIRED_FILTER_DEFAULT_UNITS,

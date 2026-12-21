@@ -208,6 +208,7 @@ describe("TableSection", () => {
           fields: [createOrdersCreatedAtField()],
           required_filter_field_id: ORDERS.CREATED_AT,
         },
+        segments: [createMockSegment({ id: 1, name: "Active orders" })],
       });
 
       expect(

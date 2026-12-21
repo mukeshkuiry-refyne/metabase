@@ -1204,7 +1204,7 @@ describe("TableRequiredFilterSettings", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("shows an empty-table message with a create link when createSegmentHref is provided", async () => {
+    it("hides the select and shows an empty-table message with a create link when createSegmentHref is provided", async () => {
       const onCreateSegmentClick = jest.fn<void, []>();
       setup({
         table: { segments: [] },
@@ -1212,10 +1212,15 @@ describe("TableRequiredFilterSettings", () => {
         onCreateSegmentClick,
       });
 
-      expect(getSegmentSelect()).toBeDisabled();
-      expect(getSegmentSelect()).toHaveAccessibleDescription(
-        "New questions start with this segment. People can remove it. This table has no segments yet.",
-      );
+      expect(screen.getByText("Default segment")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Default segment" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "New questions start with this segment. People can remove it.",
+        ),
+      ).toBeInTheDocument();
       expect(
         screen.getByText("This table has no segments yet."),
       ).toBeInTheDocument();
@@ -1231,13 +1236,13 @@ describe("TableRequiredFilterSettings", () => {
       expect(onCreateSegmentClick).toHaveBeenCalledTimes(1);
     });
 
-    it("shows the empty-table message without a create link when createSegmentHref is omitted", () => {
+    it("hides the select and shows the empty-table message without a create link when createSegmentHref is omitted", () => {
       setup({ table: { segments: [] } });
 
-      expect(getSegmentSelect()).toBeDisabled();
-      expect(getSegmentSelect()).toHaveAccessibleDescription(
-        "New questions start with this segment. People can remove it. This table has no segments yet.",
-      );
+      expect(screen.getByText("Default segment")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Default segment" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByText("This table has no segments yet."),
       ).toBeInTheDocument();

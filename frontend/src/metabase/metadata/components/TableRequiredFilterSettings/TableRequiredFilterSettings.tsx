@@ -528,6 +528,44 @@ function DefaultSegmentSelect({
     selectedSegmentId !== null && !hasSelectedSegment;
   const hasNoSegments = segments.length === 0;
 
+  const description = hasNoSegments ? (
+    <>
+      <span>
+        {t`New questions start with this segment. People can remove it.`}
+      </span>{" "}
+      <span>{t`This table has no segments yet.`}</span>
+    </>
+  ) : (
+    t`New questions start with this segment. People can remove it.`
+  );
+
+  const createSegmentLink =
+    hasNoSegments && createSegmentHref !== undefined ? (
+      <Anchor
+        component={ForwardRefLink}
+        to={createSegmentHref}
+        size="sm"
+        onClick={onCreateSegmentClick}
+      >
+        {t`Create a segment`}
+      </Anchor>
+    ) : null;
+
+  if (hasNoSegments && selectedSegmentId === null) {
+    return (
+      <Input.Wrapper
+        labelElement="div"
+        label={t`Default segment`}
+        description={description}
+        labelProps={{
+          c: disabled ? "text-disabled" : undefined,
+        }}
+      >
+        {createSegmentLink}
+      </Input.Wrapper>
+    );
+  }
+
   let selectValue: string | null = NONE;
   if (selectedSegmentId !== null) {
     selectValue = hasSelectedSegment ? String(selectedSegmentId) : null;
@@ -536,22 +574,11 @@ function DefaultSegmentSelect({
   return (
     <Box>
       <Select
-        disabled={disabled || (hasNoSegments && selectedSegmentId === null)}
+        disabled={disabled}
         readOnly={isUpdating}
         aria-busy={isUpdating || undefined}
         label={t`Default segment`}
-        description={
-          hasNoSegments ? (
-            <>
-              <span>
-                {t`New questions start with this segment. People can remove it.`}
-              </span>{" "}
-              <span>{t`This table has no segments yet.`}</span>
-            </>
-          ) : (
-            t`New questions start with this segment. People can remove it.`
-          )
-        }
+        description={description}
         searchable
         allowDeselect={false}
         nothingFoundMessage={t`No matching segments`}
@@ -576,18 +603,7 @@ function DefaultSegmentSelect({
           );
         }}
       />
-      {hasNoSegments && createSegmentHref !== undefined && (
-        <Box mt="xs">
-          <Anchor
-            component={ForwardRefLink}
-            to={createSegmentHref}
-            size="sm"
-            onClick={onCreateSegmentClick}
-          >
-            {t`Create a segment`}
-          </Anchor>
-        </Box>
-      )}
+      {createSegmentLink !== null && <Box mt="xs">{createSegmentLink}</Box>}
     </Box>
   );
 }

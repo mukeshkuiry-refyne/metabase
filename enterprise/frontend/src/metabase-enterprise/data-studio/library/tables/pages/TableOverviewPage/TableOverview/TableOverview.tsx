@@ -14,7 +14,7 @@ import {
   type TableQueryWithRequiredFilter,
   withNewQueryDefaults,
 } from "metabase/querying/required-filter";
-import { Button, Flex, Stack, Text } from "metabase/ui";
+import { Button, Flex, Group, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import type { Table } from "metabase-types/api";
@@ -62,13 +62,28 @@ export function TableOverview({ table }: TableOverviewProps) {
                 query={query}
                 violation={violation}
                 action={
-                  <Button
-                    component={ForwardRefLink}
-                    to={Urls.queryBuilderTable(table.id, table.db_id)}
-                    variant="light"
-                  >
-                    {t`Open in query builder`}
-                  </Button>
+                  <Group gap="sm" justify="center">
+                    <Button
+                      component={ForwardRefLink}
+                      to={Urls.queryBuilderTable(table.id, table.db_id)}
+                      variant="light"
+                    >
+                      {t`Open in query builder`}
+                    </Button>
+                    {table.can_write && (
+                      <Button
+                        component={ForwardRefLink}
+                        to={Urls.dataStudioData({
+                          databaseId: table.db_id,
+                          schemaName: table.schema ?? "",
+                          tableId: table.id,
+                        })}
+                        variant="default"
+                      >
+                        {t`Configure table metadata`}
+                      </Button>
+                    )}
+                  </Group>
                 }
               />
             </Flex>

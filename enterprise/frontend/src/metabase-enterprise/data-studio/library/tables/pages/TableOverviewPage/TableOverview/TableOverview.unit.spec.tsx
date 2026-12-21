@@ -94,9 +94,10 @@ function setup({
 }
 
 describe("TableOverview", () => {
-  it("shows the required filter empty state with a query builder link and sends no query when the rule has no default value", () => {
+  it("shows the required filter empty state with a query builder link and hides table metadata link when can_write is false", () => {
     setup({
       ordersOpts: {
+        can_write: false,
         required_filter_default: null,
         default_segment_id: null,
       },
@@ -111,7 +112,49 @@ describe("TableOverview", () => {
     expect(
       screen.getByRole("link", { name: "Open in query builder" }),
     ).toHaveAttribute("href", Urls.queryBuilderTable(ORDERS_ID, SAMPLE_DB_ID));
+    expect(
+      screen.queryByRole("link", { name: "Configure table metadata" }),
+    ).not.toBeInTheDocument();
     expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
+  });
+
+  it("shows a link to the table metadata panel next to the query builder link when can_write is true", () => {
+    setup({
+      ordersOpts: {
+        can_write: true,
+        schema: "PUBLIC",
+        required_filter_default: null,
+        default_segment_id: null,
+      },
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Open in query builder" }),
+    ).toHaveAttribute("href", Urls.queryBuilderTable(ORDERS_ID, SAMPLE_DB_ID));
+    expect(
+      screen.getByRole("link", { name: "Configure table metadata" }),
+    ).toHaveAttribute(
+      "href",
+      `/data-studio/data/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_ID}:PUBLIC/table/${ORDERS_ID}`,
+    );
+  });
+
+  it("links to the table metadata panel even when the table has no schema", () => {
+    setup({
+      ordersOpts: {
+        can_write: true,
+        schema: undefined,
+        required_filter_default: null,
+        default_segment_id: null,
+      },
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Configure table metadata" }),
+    ).toHaveAttribute(
+      "href",
+      `/data-studio/data/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_ID}:/table/${ORDERS_ID}`,
+    );
   });
 
   it("still shows the required filter empty state and sends no query when a table has a default segment but its required filter has no default value", () => {
