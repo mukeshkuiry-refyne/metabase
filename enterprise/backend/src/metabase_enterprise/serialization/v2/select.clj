@@ -126,12 +126,9 @@
   (of-fields-of-tables table-ids))
 
 (defmethod where :model/FieldValues [_ _opts]
-  (of-fields-of-tables nil))
-
-(defmethod where :model/FieldValues [_ _opts]
   ;; Advanced FieldValues cache the values one context sees (a sandbox, impersonation, a linked filter), keyed by a
   ;; hash that means nothing on another instance.
-  [:= :type "full"])
+  [:and [:= :type "full"] (of-fields-of-tables nil)])
 
 (defn- archived-column?
   "Whether the rows of `model` export an `archived` column."
