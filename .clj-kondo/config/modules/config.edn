@@ -4797,6 +4797,7 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardCardSeries
+                    :model/DataPermissions
                     :model/Database
                     :model/DatabaseRouter
                     :model/Field
