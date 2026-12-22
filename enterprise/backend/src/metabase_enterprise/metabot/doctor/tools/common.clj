@@ -28,12 +28,14 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase.api-scope.core :as api-scope]
+   [metabase.metabot.tools.core :as tools]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.quoting :as quoting]
-   [metabase.util.string :as u.str])
+   [metabase.util.string :as u.str]
+   [metabase.warehouses.core :as warehouses])
   (:import
    (java.net URL)
    (java.time OffsetDateTime ZonedDateTime)
@@ -69,6 +71,13 @@
   "The name and the id of a database, a table or a question, as a tool shows it."
   [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
   (str name " (id " id ")"))
+
+(mu/defn database :- :map
+  "The database with `id`, also a destination database of database routing. A missing database is the declared
+  `not-found` tool error."
+  [id :- pos-int?]
+  (tools/with-entity {:kind :database :id id}
+    (warehouses/get-database id {:include-destination-databases? true})))
 
 (mu/defn database-label :- :string
   "The name and the id of `database`, as [[label]] gives them. A destination database of database routing has no name
@@ -130,7 +139,7 @@
             [(str "More than " max-candidates " match.")])
           [call-again]))
 
-(mu/defn more-line :- [:maybe :string]
+(mu/defn- more-line :- [:maybe :string]
   "The line `(N more <unit>)` when `total`, the number of items, is more than `cap`, the number shown, else nil."
   [total :- :int
    cap   :- pos-int?

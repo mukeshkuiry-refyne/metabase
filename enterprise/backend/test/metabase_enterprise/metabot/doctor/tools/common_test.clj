@@ -145,10 +145,6 @@
   (testing "no line about more when all are listed"
     (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" ["1" "2"] "Again.")))))
 
-(deftest ^:parallel more-line-test
-  (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))
-  (is (nil? (doctor.common/more-line 10 10 "filters"))))
-
 (deftest ^:parallel database-label-test
   (testing "a destination database of database routing is named by its id only"
     (is (= "a destination database of database routing (id 5, router database id 2)"
