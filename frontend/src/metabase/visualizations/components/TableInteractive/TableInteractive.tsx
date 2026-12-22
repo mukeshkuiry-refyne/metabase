@@ -77,6 +77,7 @@ import {
   getHighlightedTableCells,
 } from "../../visualizations/Table/get-highlighted-table-cells";
 
+import { ColumnSelectionActions } from "./ColumnSelectionActions";
 import { withMantineTheme } from "./MantineTheme";
 import S from "./TableInteractive.module.css";
 import { TableInteractiveContextProvider } from "./TableInteractiveContext";
@@ -85,6 +86,14 @@ import {
   type HeaderCellWithColumnInfoProps,
 } from "./cells/HeaderCellWithColumnInfo";
 import { MiniBarCell } from "./cells/MiniBarCell";
+import {
+  copyColumnValues,
+  copySelectedCells,
+  exportColumnCsv,
+  exportSelectedCellsCsv,
+  getSelectedCellsData,
+  getShownColumnValues,
+} from "./column-selection";
 import { useResetWidthsOnColumnsChange } from "./hooks/use-reset-widths-on-columns-change";
 import { getInfoPopoversDisabled } from "./utils/get-info-popovers-disabled";
 import { tableThemeToDataGridTheme } from "./utils/table-theme-to-data-grid-theme";
@@ -206,6 +215,9 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   const isClientSideSortingEnabled = isDashboard;
   const isDashcardViewTable = isDashboard && !isSettings;
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [selectedColumnId, setSelectedColumnId] = useState<string | null>(null);
+  const selectColumnRef = useRef<(columnId: string) => void>(() => undefined);
+  const clearSelectionRef = useRef<() => void>(() => undefined);
 
   const tc = useTranslateContent();
 
@@ -326,6 +338,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       rowIndex: number,
       columnId: string,
     ) => {
+      setSelectedColumnId(null);
       if (columnId === ROW_ID_COLUMN_ID) {
         if (!isDashboard) {
           onZoomRow?.(rowIndex);
@@ -396,6 +409,10 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
             prev.filter((sorting) => sorting.id !== columnId),
           );
         }
+        if (rows.length > 0) {
+          selectColumnRef.current(columnId);
+          setSelectedColumnId(columnId);
+        }
         return;
       }
 
@@ -411,16 +428,32 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
         columnIndex,
         isPivoted,
       );
-      if (clicked?.element === event.currentTarget) {
-        // Close the click actions popover after clicking on the column header the second time
-        onVisualizationClick(null);
+      if (
+        selectedColumnId === columnId ||
+        clicked?.element === event.currentTarget
+      ) {
+        // Close the click actions popover and clear column selection on second click
+        clearSelectionRef.current();
+        setSelectedColumnId(null);
+        onVisualizationClick?.(null);
       } else {
-        onVisualizationClick({ ...newClicked, element: event.currentTarget });
+        if (rows.length > 0) {
+          selectColumnRef.current(columnId);
+          setSelectedColumnId(columnId);
+        }
+        if (newClicked) {
+          onVisualizationClick?.({
+            ...newClicked,
+            element: event.currentTarget,
+          });
+        }
       }
     },
     [
       data,
+      rows.length,
       clicked,
+      selectedColumnId,
       isPivoted,
       onVisualizationClick,
       sorting,
@@ -588,7 +621,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
             />
           );
         },
-        headerClickTargetSelector: "[data-header-click-target]",
+        headerClickTargetSelector: '[data-testid="header-cell"]',
         align,
         wrap,
         sortDirection,
@@ -817,7 +850,94 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
     minGridWidth,
     enableSelection: true,
   });
-  const { getCenterColumns, scrollTo, columnsReordering } = tableProps;
+  const { getCenterColumns, scrollTo, columnsReordering, selection } =
+    tableProps;
+  selectColumnRef.current = selection.selectColumn;
+  clearSelectionRef.current = selection.clearSelection;
+
+  const pageIndex = tableProps.table.getState().pagination.pageIndex;
+  useEffect(() => {
+    if (selectedColumnId != null && rows.length > 0) {
+      selection.selectColumn(selectedColumnId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedColumnId, sorting, pageIndex, rows]);
+
+  useEffect(() => {
+    if (selectedColumnId == null) {
+      return;
+    }
+    const shownRowCount = tableProps.table.getRowModel().rows.length;
+    const isStillFullColumn =
+      selection.selectedCells.length > 0 &&
+      selection.selectedCells.length === shownRowCount &&
+      selection.selectedCells.every(
+        (cell) => cell.columnId === selectedColumnId,
+      );
+
+    if (!isStillFullColumn) {
+      setSelectedColumnId(null);
+    }
+  }, [selectedColumnId, selection.selectedCells, tableProps.table]);
+
+  const selectedColumnOption = useMemo(
+    () =>
+      selectedColumnId != null
+        ? (columnsOptions.find((col) => col.id === selectedColumnId) ?? null)
+        : null,
+    [columnsOptions, selectedColumnId],
+  );
+
+  const isColumnSelection =
+    selectedColumnOption != null && selection.selectedCells.length > 0;
+  const isMultiCellSelection =
+    !isColumnSelection && selection.selectedCells.length > 1;
+  const showSelectionActions = isColumnSelection || isMultiCellSelection;
+
+  const handleCopySelection = useCallback(async () => {
+    if (selectedColumnId != null) {
+      const values = getShownColumnValues(tableProps.table, selectedColumnId);
+      await copyColumnValues(values);
+      return;
+    }
+    const { rows: selectedRows } = getSelectedCellsData(
+      tableProps.table,
+      columnsOptions,
+      selection.selectedCells,
+    );
+    await copySelectedCells(selectedRows);
+  }, [
+    selectedColumnId,
+    tableProps.table,
+    columnsOptions,
+    selection.selectedCells,
+  ]);
+
+  const handleExportSelection = useCallback(() => {
+    if (selectedColumnId != null && selectedColumnOption != null) {
+      const values = getShownColumnValues(tableProps.table, selectedColumnId);
+      exportColumnCsv(selectedColumnOption.name, values);
+      return;
+    }
+    const { headers, rows: selectedRows } = getSelectedCellsData(
+      tableProps.table,
+      columnsOptions,
+      selection.selectedCells,
+    );
+    exportSelectedCellsCsv(headers, selectedRows);
+  }, [
+    selectedColumnId,
+    selectedColumnOption,
+    tableProps.table,
+    columnsOptions,
+    selection.selectedCells,
+  ]);
+
+  const handleClearSelection = useCallback(() => {
+    selection.clearSelection();
+    setSelectedColumnId(null);
+  }, [selection]);
+
   const infoPopoversDisabled = getInfoPopoversDisabled({
     clicked,
     hasMetadataPopovers,
@@ -907,6 +1027,29 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
           onWheel={handleWheel}
           tableFooterExtraButtons={tableFooterExtraButtons}
         />
+        {showSelectionActions && (
+          <ColumnSelectionActions
+            label={
+              isColumnSelection ? selectedColumnOption.name : t`Selected cells`
+            }
+            countLabel={
+              isColumnSelection
+                ? ngettext(
+                    msgid`${selection.selectedCells.length} value`,
+                    `${selection.selectedCells.length} values`,
+                    selection.selectedCells.length,
+                  )
+                : ngettext(
+                    msgid`${selection.selectedCells.length} cell`,
+                    `${selection.selectedCells.length} cells`,
+                    selection.selectedCells.length,
+                  )
+            }
+            onCopy={handleCopySelection}
+            onExport={handleExportSelection}
+            onClear={handleClearSelection}
+          />
+        )}
       </div>
     </TableInteractiveContextProvider>
   );

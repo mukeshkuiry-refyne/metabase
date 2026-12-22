@@ -83,8 +83,10 @@ export const useCellSelection = ({
 
       // Unjustified type cast. FIXME
       const target = e.target as HTMLElement;
-      const isInsideSelectableCell = target.closest("[data-selectable-cell]");
-      if (isInsideSelectableCell || selectedCells.length === 0) {
+      const isInsideSelectableArea = target.closest(
+        '[data-selectable-cell], [data-testid="header-cell"], [data-header-click-target], [data-column-selection-actions]',
+      );
+      if (isInsideSelectableArea || selectedCells.length === 0) {
         return;
       }
 
@@ -290,6 +292,15 @@ export const useCellSelection = ({
     [],
   );
 
+  useEffect(() => {
+    if (!isMouseDown) {
+      return;
+    }
+    const handleWindowMouseUp = () => setIsMouseDown(false);
+    window.addEventListener("mouseup", handleWindowMouseUp);
+    return () => window.removeEventListener("mouseup", handleWindowMouseUp);
+  }, [isMouseDown]);
+
   const handleCellMouseOver = useCallback(
     (e: React.MouseEvent<HTMLElement>, cell: Cell<any, any>) => {
       if (e.buttons !== 1) {
@@ -413,6 +424,37 @@ export const useCellSelection = ({
     onChangeSelection,
   ]);
 
+  const selectColumn = useCallback(
+    (columnId: string) => {
+      if (!isEnabled) {
+        return;
+      }
+
+      const cells: CellId[] = [];
+      for (const row of table.getRowModel().rows) {
+        const cell = row
+          .getAllCells()
+          .find((candidate) => candidate.column.id === columnId);
+        if (cell && canSelectCell(cell)) {
+          cells.push(getCellSelectionData(cell));
+        }
+      }
+
+      setFocusedCell(null);
+      setSelectedCells(cells);
+      setSelectedStartCell(cells[0] ?? null);
+      onChangeSelection?.(cells);
+    },
+    [isEnabled, onChangeSelection, table],
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedCells([]);
+    setFocusedCell(null);
+    setSelectedStartCell(null);
+    onChangeSelection?.([]);
+  }, [onChangeSelection]);
+
   return useMemo(
     () => ({
       isEnabled,
@@ -421,6 +463,8 @@ export const useCellSelection = ({
       isCellSelected,
       isCellFocused,
       isRowSelected,
+      selectColumn: isEnabled ? selectColumn : _.noop,
+      clearSelection: isEnabled ? clearSelection : _.noop,
       handlers: isEnabled
         ? {
             handleCellMouseDown,
@@ -438,6 +482,8 @@ export const useCellSelection = ({
       isCellSelected,
       isCellFocused,
       isRowSelected,
+      selectColumn,
+      clearSelection,
       selectedCells,
       focusedCell,
       isEnabled,

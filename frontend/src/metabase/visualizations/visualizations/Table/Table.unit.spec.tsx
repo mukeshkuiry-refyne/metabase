@@ -638,3 +638,195 @@ describe("text_wrapping", () => {
     });
   });
 });
+
+describe("column selection with copy and export", () => {
+  beforeAll(() => {
+    mockGetBoundingClientRect();
+  });
+
+  const setupSelectableTable = (isDashboard = false) => {
+    const series = [
+      createMockSingleSeries(
+        { display: "table" },
+        {
+          data: {
+            cols: [
+              createMockNumericColumn({ display_name: "id", name: "id" }),
+              createMockCategoryColumn({
+                display_name: "Email",
+                name: "email",
+              }),
+            ],
+            rows: [
+              [1, "alice@example.com"],
+              [2, "bob@example.com"],
+              [3, "carol@example.com"],
+            ],
+          },
+        },
+      ),
+    ];
+
+    renderWithProviders(
+      <Visualization
+        rawSeries={series}
+        isDashboard={isDashboard}
+        width={600}
+        height={400}
+        handleVisualizationClick={jest.fn()}
+      />,
+    );
+  };
+
+  it("selects the full shown column on header click and shows Copy and Export options", async () => {
+    setupSelectableTable(false);
+
+    const emailHeader = screen.getByRole("columnheader", { name: "Email" });
+    const clickTarget = within(emailHeader).getByTestId("cell-data");
+
+    fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
+
+    const actionsBar = await screen.findByTestId("column-selection-actions");
+    expect(within(actionsBar).getByText("Email")).toBeInTheDocument();
+    expect(within(actionsBar).getByText("3 values")).toBeInTheDocument();
+    expect(
+      within(actionsBar).getByRole("button", { name: "Copy" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsBar).getByRole("button", { name: "Export" }),
+    ).toBeInTheDocument();
+
+    const selectableCells = screen
+      .getAllByRole("gridcell")
+      .filter((cell) => cell.hasAttribute("data-selectable-cell"));
+    expect(selectableCells).toHaveLength(6);
+    for (const cell of selectableCells) {
+      const colId = cell.getAttribute("data-column-id");
+      expect(cell).toHaveAttribute(
+        "aria-selected",
+        colId === "email" ? "true" : "false",
+      );
+    }
+
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await userEvent.click(
+      within(actionsBar).getByRole("button", { name: "Copy" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      "alice@example.com\nbob@example.com\ncarol@example.com",
+    );
+
+    const createObjectURL = jest
+      .fn<string, [Blob]>()
+      .mockReturnValue("blob:mock-csv");
+    const revokeObjectURL = jest.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjectURL,
+      configurable: true,
+    });
+    const anchorClickSpy = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    await userEvent.click(
+      within(actionsBar).getByRole("button", { name: "Export" }),
+    );
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    const blobArg = createObjectURL.mock.calls[0][0];
+    expect(blobArg.type).toBe("text/csv;charset=utf-8;");
+    expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-csv");
+    anchorClickSpy.mockRestore();
+
+    await userEvent.click(
+      within(actionsBar).getByRole("button", {
+        name: "Clear column selection",
+      }),
+    );
+    expect(
+      screen.queryByTestId("column-selection-actions"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("toggles column selection off on second header click", async () => {
+    setupSelectableTable(false);
+
+    const emailHeader = screen.getByRole("columnheader", { name: "Email" });
+    const clickTarget = within(emailHeader).getByTestId("cell-data");
+
+    fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
+    expect(
+      await screen.findByTestId("column-selection-actions"),
+    ).toBeInTheDocument();
+
+    fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
+    expect(
+      screen.queryByTestId("column-selection-actions"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Copy and Export options when multiple random cells are selected", async () => {
+    setupSelectableTable(false);
+
+    const selectableCells = screen
+      .getAllByRole("gridcell")
+      .filter((cell) => cell.hasAttribute("data-selectable-cell"));
+
+    const row0Email = selectableCells.find(
+      (cell) =>
+        cell.getAttribute("data-column-id") === "email" &&
+        cell.textContent === "alice@example.com",
+    );
+    const row2Email = selectableCells.find(
+      (cell) =>
+        cell.getAttribute("data-column-id") === "email" &&
+        cell.textContent === "carol@example.com",
+    );
+
+    expect(row0Email).toBeDefined();
+    expect(row2Email).toBeDefined();
+
+    if (!row0Email || !row2Email) {
+      throw new Error("Expected selectable cells not found");
+    }
+
+    fireEvent.mouseDown(row0Email, { clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(row0Email, { clientX: 0, clientY: 0 });
+    expect(
+      screen.queryByTestId("column-selection-actions"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(row2Email, { metaKey: true, clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(row2Email, { metaKey: true, clientX: 0, clientY: 0 });
+
+    const actionsBar = await screen.findByTestId("column-selection-actions");
+    expect(within(actionsBar).getByText("Selected cells")).toBeInTheDocument();
+    expect(within(actionsBar).getByText("2 cells")).toBeInTheDocument();
+
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await userEvent.click(
+      within(actionsBar).getByRole("button", { name: "Copy" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      "alice@example.com\ncarol@example.com",
+    );
+  });
+});

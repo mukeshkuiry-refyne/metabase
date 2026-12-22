@@ -286,6 +286,8 @@ export type DataGridSelection = {
   isCellSelected: (cell: Cell<any, any>) => boolean;
   isCellFocused: (cell: Cell<any, any>) => boolean;
   isRowSelected: (rowId: string) => boolean;
+  selectColumn: (columnId: string) => void;
+  clearSelection: () => void;
   handlers: {
     handleCellMouseDown: (
       e: React.MouseEvent<HTMLElement>,
